@@ -1,0 +1,265 @@
+import 'dart:async';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../data/database.dart';
+import 'data_providers.dart';
+import 'outbox_provider.dart';
+
+const String kClientSlot =
+    String.fromEnvironment('CLIENT_ID', defaultValue: 'default');
+
+String get _tokenKey => 'token_$kClientSlot';
+
+sealed class AuthState {
+  const AuthState();
+}
+
+class AuthUnauthenticated extends AuthState {
+  const AuthUnauthenticated();
+}
+
+class AuthAuthenticated extends AuthState {
+  const AuthAuthenticated({required this.clientId});
+  final String clientId;
+}
+
+class AuthNotifier extends AsyncNotifier<AuthState> {
+  StreamSubscription<Map<String, dynamic>>? _frameSub;
+  StreamSubscription<bool>? _connSub;
+  String? _token;
+  int _reconnectAttempt = 0;
+  bool _reconnectScheduled = false;
+
+  @override
+  Future<AuthState> build() async {
+    final ws = ref.watch(wsClientProvider);
+    _frameSub = ws.frames.listen(_onFrame);
+    _connSub = ws.connected.listen(_onConnectionChanged);
+    ref.onDispose(() {
+      _frameSub?.cancel();
+      _connSub?.cancel();
+    });
+
+    final storage = ref.read(secureStorageProvider);
+    String? saved;
+    try {
+      saved = await storage
+          .read(key: _tokenKey)
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {
+      saved = null;
+    }
+    if (saved != null && saved.isNotEmpty) {
+      _token = saved;
+      unawaited(_connectAndAuth(saved));
+    }
+    return const AuthUnauthenticated();
+  }
+
+  Future<void> login(String token) async {
+    state = const AsyncLoading();
+    _token = token;
+    _reconnectAttempt = 0;
+    _reconnectScheduled = false;
+    try {
+      await ref.read(secureStorageProvider).write(key: _tokenKey, value: token);
+      await _connectAndAuth(token).timeout(const Duration(seconds: 10));
+    } catch (e, st) {
+      state = AsyncError(e, st);
+    }
+  }
+
+  Future<void> _connectAndAuth(String token) async {
+    final ws = ref.read(wsClientProvider);
+    try {
+      await ws.connect(token);
+    } catch (_) {
+      _onConnectionChanged(false);
+    }
+  }
+
+  Future<void> logout() async {
+    try {
+      await ref.read(secureStorageProvider).delete(key: _tokenKey);
+    } catch (_) {}
+    await ref.read(wsClientProvider).disconnect();
+    ref.read(clientIdProvider.notifier).set(null);
+    _token = null;
+    _reconnectAttempt = 0;
+    _reconnectScheduled = false;
+    state = const AsyncData(AuthUnauthenticated());
+  }
+
+  void _onConnectionChanged(bool connected) {
+    if (connected) {
+      _reconnectAttempt = 0;
+      _reconnectScheduled = false;
+      return;
+    }
+    if (_token == null) return;
+    if (_reconnectScheduled) return;
+    _reconnectScheduled = true;
+    _reconnectAttempt++;
+    final delayMs =
+        (1000 * (1 << (_reconnectAttempt - 1))).clamp(1000, 30000);
+    Future.delayed(Duration(milliseconds: delayMs), () {
+      _reconnectScheduled = false;
+      if (_token != null && !ref.read(wsClientProvider).isConnected) {
+        _connectAndAuth(_token!);
+      }
+    });
+  }
+
+  Future<void> _onFrame(Map<String, dynamic> frame) async {
+    final type = frame['type'] as String?;
+    switch (type) {
+      case 'auth_ok':
+        await _handleAuthOk(frame);
+        break;
+      case 'auth_err':
+        final reason = frame['reason'] as String? ?? 'unknown';
+        state = AsyncError(
+          Exception('auth failed: $reason'),
+          StackTrace.current,
+        );
+        break;
+      case 'msg':
+        await _handleMsg(frame);
+        break;
+      case 'ack':
+        await _handleAck(frame);
+        break;
+      case 'read':
+        await _handleRead(frame);
+        break;
+      case 'msg_result':
+        await _handleMsgResult(frame);
+        break;
+      default:
+        break;
+    }
+  }
+
+  Future<void> _handleAuthOk(Map<String, dynamic> frame) async {
+    final clientId = frame['client_id'] as String;
+
+    ref.read(clientIdProvider.notifier).set(clientId);
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+
+    final chats = (frame['chats'] as List<dynamic>? ?? []);
+    for (final raw in chats) {
+      final c = raw as Map<String, dynamic>;
+      final chatId = c['chat_id'] as String;
+      final members = (c['members'] as List<dynamic>? ?? [])
+          .map((e) => e as String)
+          .toList();
+      final lastSeq = (c['last_seq'] as int?) ?? 0;
+      await db.upsertChat(chatId, members, lastSeq);
+    }
+
+    final hwm = (frame['read_hwm'] as List<dynamic>? ?? []);
+    for (final raw in hwm) {
+      final h = raw as Map<String, dynamic>;
+      await db.upsertReadHwm(ReadHwmCompanion.insert(
+        chatId: h['chat_id'] as String,
+        reader: h['reader'] as String,
+        upTo: h['up_to'] as int,
+        readTs: Value((h['read_ts'] as int?) ?? 0),
+      ));
+    }
+
+    state = AsyncData(AuthAuthenticated(clientId: clientId));
+
+    await ref.read(outboxProvider.notifier).resendAll();
+  }
+
+  Future<void> _handleMsg(Map<String, dynamic> frame) async {
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    final ws = ref.read(wsClientProvider);
+
+    final chatId = frame['chat_id'] as String;
+    final seq = frame['seq'] as int;
+    final clientMsgId = frame['client_msg_id'] as String;
+    final from = frame['from'] as String;
+    final payload = frame['payload'] as String;
+    final enc = (frame['enc'] as String?) ?? 'none';
+    final clientTs = (frame['client_ts'] as int?) ?? 0;
+    final serverTs = (frame['server_ts'] as int?) ?? 0;
+
+    final inserted = await db.insertMessageIfAbsent(
+      MessagesCompanion.insert(
+        chatId: chatId,
+        seq: seq,
+        clientMsgId: clientMsgId,
+        from: from,
+        payload: payload,
+        enc: Value(enc),
+        status: const Value('delivered'),
+        clientTs: Value(clientTs),
+        serverTs: Value(serverTs),
+      ),
+    );
+    ws.sendAck(chatId: chatId, seq: seq);
+    if (inserted) {
+      await db.updateChatLastSeq(chatId, seq);
+      // read шлёт ChatScreen по видимости (VisibilityDetector), не здесь.
+    }
+  }
+
+  Future<void> _handleAck(Map<String, dynamic> frame) async {
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    final chatId = frame['chat_id'] as String;
+    final seq = frame['seq'] as int;
+    await db.updateMessageStatus(chatId, seq, 'delivered');
+  }
+
+  Future<void> _handleRead(Map<String, dynamic> frame) async {
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    final chatId = frame['chat_id'] as String;
+    final reader = frame['from'] as String;
+    final upTo = frame['up_to'] as int;
+    final readTs = (frame['read_ts'] as int?) ?? 0;
+
+    await db.upsertReadHwm(ReadHwmCompanion.insert(
+      chatId: chatId,
+      reader: reader,
+      upTo: upTo,
+      readTs: Value(readTs),
+    ));
+    await db.markOwnMessagesRead(chatId, upTo);
+  }
+
+  Future<void> _handleMsgResult(Map<String, dynamic> frame) async {
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    final clientMsgId = frame['client_msg_id'] as String;
+    final seq = frame['seq'] as int;
+    final recipients = frame['recipients'] as List<dynamic>? ?? [];
+
+    String status = 'queued';
+    for (final r in recipients) {
+      final m = r as Map<String, dynamic>;
+      if (m['status'] == 'delivered') {
+        status = 'delivered';
+        break;
+      }
+    }
+
+    await db.updateMessageAfterResult(
+      clientMsgId: clientMsgId,
+      seq: seq,
+      status: status,
+    );
+    await db.removeOutbox(clientMsgId);
+  }
+}
+
+final authProvider = AsyncNotifierProvider<AuthNotifier, AuthState>(
+  AuthNotifier.new,
+);

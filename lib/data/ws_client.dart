@@ -1,0 +1,175 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:web_socket_channel/io.dart';
+import 'package:web_socket_channel/status.dart' as ws_status;
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+const Duration _connectTimeout = Duration(seconds: 5);
+
+/// Одно WebSocket-соединение с сервером.
+/// Использует dart:io WebSocket.connect — надёжно на Linux/Android/iOS,
+/// не кеширует состояние после неудачных попыток.
+class WsClient {
+  WsClient({required this.url});
+
+  final String url;
+
+  WebSocketChannel? _channel;
+  StreamSubscription<dynamic>? _sub;
+
+  final _frames = StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get frames => _frames.stream;
+
+  final _connected = StreamController<bool>.broadcast();
+  Stream<bool> get connected => _connected.stream;
+  bool _isConnected = false;
+  bool get isConnected => _isConnected;
+
+  Timer? _pingTimer;
+  Timer? _pongTimeout;
+
+  bool _disconnectedNotified = false;
+
+  Future<void> connect(String token) async {
+    await _open();
+    send({'type': 'auth', 'proto_version': 1, 'token': token});
+  }
+
+  Future<void> _open() async {
+    await _closeChannel();
+
+    // dart:io WebSocket.connect — бросает при ошибке, timeout на connect.
+    final ws = await WebSocket.connect(url).timeout(_connectTimeout);
+    final channel = IOWebSocketChannel(ws);
+    _channel = channel;
+
+    _isConnected = true;
+    _disconnectedNotified = false;
+    _connected.add(true);
+
+    _sub = channel.stream.listen(
+      _onData,
+      onError: (e) {
+        _onDisconnected();
+      },
+      onDone: () {
+        _onDisconnected();
+      },
+      cancelOnError: true,
+    );
+
+    _startPing();
+  }
+
+  void _onData(dynamic raw) {
+    if (raw is! String) return;
+    Map<String, dynamic> frame;
+    try {
+      frame = jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return;
+    }
+
+    final type = frame['type'] as String?;
+
+    if (type == 'ping') {
+      send({'type': 'pong', 'ts': DateTime.now().millisecondsSinceEpoch});
+      _resetPongTimeout();
+      return;
+    }
+    _resetPongTimeout();
+
+    _frames.add(frame);
+  }
+
+  void _startPing() {
+    _pingTimer?.cancel();
+    _pingTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      // сервер сам шлёт ping; мы лишь следим, что соединение живое
+    });
+    _resetPongTimeout();
+  }
+
+  void _resetPongTimeout() {
+    _pongTimeout?.cancel();
+    _pongTimeout = Timer(const Duration(seconds: 90), () {
+      _onDisconnected();
+    });
+  }
+
+  void _onDisconnected() {
+    if (_disconnectedNotified) return;
+    _disconnectedNotified = true;
+    _isConnected = false;
+    _connected.add(false);
+    _pingTimer?.cancel();
+    _pongTimeout?.cancel();
+    _sub?.cancel();
+    _sub = null;
+    _channel = null;
+  }
+
+  bool send(Map<String, dynamic> frame) {
+    final ch = _channel;
+    if (ch == null || !_isConnected) return false;
+    try {
+      ch.sink.add(jsonEncode(frame));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool sendMsg({
+    required String chatId,
+    required String clientMsgId,
+    required String payload,
+    String enc = 'none',
+  }) {
+    return send({
+      'type': 'msg',
+      'chat_id': chatId,
+      'client_msg_id': clientMsgId,
+      'enc': enc,
+      'payload': payload,
+      'client_ts': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  bool sendAck({required String chatId, required int seq}) {
+    return send({'type': 'ack', 'chat_id': chatId, 'seq': seq});
+  }
+
+  bool sendRead({required String chatId, required int upTo}) {
+    return send({
+      'type': 'read',
+      'chat_id': chatId,
+      'up_to': upTo,
+      'read_ts': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  Future<void> _closeChannel() async {
+    await _sub?.cancel();
+    _sub = null;
+    try {
+      await _channel?.sink.close(ws_status.normalClosure);
+    } catch (_) {}
+    _channel = null;
+  }
+
+  Future<void> disconnect() async {
+    _pingTimer?.cancel();
+    _pongTimeout?.cancel();
+    await _closeChannel();
+    _onDisconnected();
+  }
+
+  Future<void> dispose() async {
+    await disconnect();
+    await _frames.close();
+    await _connected.close();
+  }
+}

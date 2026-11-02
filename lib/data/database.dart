@@ -1,0 +1,169 @@
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+part 'database.g.dart';
+
+class Chats extends Table {
+  TextColumn get chatId => text()();
+  TextColumn get membersJson => text()();
+  IntColumn get lastSeq => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {chatId};
+}
+
+class Messages extends Table {
+  TextColumn get chatId => text()();
+  IntColumn get seq => integer()();
+  TextColumn get clientMsgId => text()();
+  TextColumn get from => text()();
+  TextColumn get payload => text()();
+  TextColumn get enc => text().withDefault(const Constant('none'))();
+  TextColumn get status => text().withDefault(const Constant('pending'))();
+  IntColumn get clientTs => integer().withDefault(const Constant(0))();
+  IntColumn get serverTs => integer().withDefault(const Constant(0))();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  Set<Column> get primaryKey => {chatId, seq};
+}
+
+class Outbox extends Table {
+  TextColumn get clientMsgId => text()();
+  TextColumn get chatId => text()();
+  TextColumn get payload => text()();
+  IntColumn get clientTs => integer()();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  IntColumn get attempts => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {clientMsgId};
+}
+
+class ReadHwm extends Table {
+  TextColumn get chatId => text()();
+  TextColumn get reader => text()();
+  IntColumn get upTo => integer()();
+  IntColumn get readTs => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {chatId, reader};
+}
+
+@DriftDatabase(tables: [Chats, Messages, Outbox, ReadHwm])
+class AppDatabase extends _$AppDatabase {
+  AppDatabase(this.clientId) : super(_openConnection(clientId));
+
+  final String clientId;
+
+  @override
+  int get schemaVersion => 1;
+
+  // ---------- Chats ----------
+
+  Future<void> upsertChat(String chatId, List<String> members, int lastSeq) {
+    return into(chats).insertOnConflictUpdate(ChatsCompanion.insert(
+      chatId: chatId,
+      membersJson: members.join(','),
+      lastSeq: Value(lastSeq),
+    ));
+  }
+
+  Future<void> updateChatLastSeq(String chatId, int lastSeq) {
+    return (update(chats)..where((t) => t.chatId.equals(chatId)))
+        .write(ChatsCompanion(lastSeq: Value(lastSeq)));
+  }
+
+  Stream<List<Chat>> watchChats() => select(chats).watch();
+
+  // ---------- Messages ----------
+
+  Future<bool> insertMessageIfAbsent(MessagesCompanion msg) async {
+    final rows = await into(messages).insert(
+      msg,
+      mode: InsertMode.insertOrIgnore,
+    );
+    return rows > 0;
+  }
+
+  Stream<List<Message>> watchMessages(String chatId) {
+    return (select(messages)
+          ..where((t) => t.chatId.equals(chatId))
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.clientTs),
+            (t) => OrderingTerm.asc(t.seq),
+          ]))
+        .watch();
+  }
+
+  Future<void> updateMessageStatus(String chatId, int seq, String status) {
+    return (update(messages)
+          ..where((t) => t.chatId.equals(chatId) & t.seq.equals(seq)))
+        .write(MessagesCompanion(status: Value(status)));
+  }
+
+  Future<void> updateMessageStatusByClientMsgId(
+      String clientMsgId, String status) {
+    return (update(messages)..where((t) => t.clientMsgId.equals(clientMsgId)))
+        .write(MessagesCompanion(status: Value(status)));
+  }
+
+  Future<void> updateMessageAfterResult({
+    required String clientMsgId,
+    required int seq,
+    required String status,
+  }) async {
+    await (update(messages)..where((t) => t.clientMsgId.equals(clientMsgId)))
+        .write(MessagesCompanion(seq: Value(seq), status: Value(status)));
+  }
+
+  Future<void> markOwnMessagesRead(String chatId, int upTo) async {
+    await (update(messages)
+          ..where((t) =>
+              t.chatId.equals(chatId) &
+              t.seq.isSmallerOrEqualValue(upTo) &
+              t.status.isNotValue('read')))
+        .write(const MessagesCompanion(status: Value('read')));
+  }
+
+  // ---------- Outbox ----------
+
+  Future<void> enqueueOutbox(OutboxCompanion row) =>
+      into(outbox).insertOnConflictUpdate(row);
+
+  Future<List<OutboxData>> pendingOutbox() =>
+      (select(outbox)..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+          .get();
+
+  Future<void> removeOutbox(String clientMsgId) =>
+      (delete(outbox)..where((t) => t.clientMsgId.equals(clientMsgId))).go();
+
+  Future<void> incrementAttempts(String clientMsgId) async {
+    await customUpdate(
+      'UPDATE outbox SET attempts = attempts + 1 WHERE client_msg_id = ?',
+      variables: [Variable.withString(clientMsgId)],
+      updates: {outbox},
+    );
+  }
+
+  // ---------- ReadHWM ----------
+
+  Future<void> upsertReadHwm(ReadHwmCompanion row) =>
+      into(readHwm).insertOnConflictUpdate(row);
+
+  Stream<List<ReadHwmData>> watchReadHwm(String chatId) {
+    return (select(readHwm)..where((t) => t.chatId.equals(chatId))).watch();
+  }
+}
+
+LazyDatabase _openConnection(String clientId) {
+  return LazyDatabase(() async {
+    final dir = await getApplicationDocumentsDirectory();
+    final file = File(p.join(dir.path, 'messenger_$clientId.sqlite'));
+    return NativeDatabase.createInBackground(file);
+  });
+}
