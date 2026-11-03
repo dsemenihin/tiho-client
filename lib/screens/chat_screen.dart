@@ -1,19 +1,36 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:visibility_detector/visibility_detector.dart';
+import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
+import '../data/database.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
 import '../providers/messages_provider.dart';
 import '../providers/outbox_provider.dart';
+import '../providers/presence_provider.dart';
+import 'chat_list_screen.dart' show OnlineDot;
+
+const _darkBg = Color(0xFF18191D);
+const _darkInputBg = Color(0xFF282E33);
+const _darkMsgBg = Color(0xFF2A2F33);
+const _darkMsgText = Color(0xFFF5F5F5);
+const _darkTime = Color(0xFF737F87);
+const _darkCheck = Color(0xFF40E6C5);
 
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({super.key, required this.chatId, this.title});
+  const ChatScreen({
+    super.key,
+    required this.chatId,
+    this.title,
+    this.opponentId,
+  });
   final String chatId;
   final String? title;
+  final String? opponentId;
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
@@ -21,18 +38,39 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _controller = TextEditingController();
-  final _scrollController = ScrollController();
-  late final FocusNode _focusNode = FocusNode(onKeyEvent: _onKeyEvent);
-  int _lastCount = 0;
+  late final FocusNode _focusNode;
+
+  final ItemScrollController _scrollController = ItemScrollController();
+  final ItemPositionsListener _positionsListener =
+      ItemPositionsListener.create();
+
+  List<Message> _messages = const [];
   int _maxVisibleSeq = 0;
   Timer? _readDebounce;
+  bool _didInitialScroll = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode = FocusNode(onKeyEvent: _onKeyEvent);
+    _positionsListener.itemPositions.addListener(_onPositionsChanged);
+    Future.microtask(_initialScroll);
+  }
+
+  @override
+  void dispose() {
+    _readDebounce?.cancel();
+    _positionsListener.itemPositions.removeListener(_onPositionsChanged);
+    _controller.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
 
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final isEnter = event.logicalKey == LogicalKeyboardKey.enter ||
         event.logicalKey == LogicalKeyboardKey.numpadEnter;
     if (!isEnter) return KeyEventResult.ignored;
-    // Shift+Enter — новая строка (отдаём дальше).
     if (HardwareKeyboard.instance.isShiftPressed) {
       return KeyEventResult.ignored;
     }
@@ -40,48 +78,94 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return KeyEventResult.handled;
   }
 
-  @override
-  void initState() {
-    super.initState();
-    Future.microtask(() async {
-      try {
-        await ref.read(messagesProvider(widget.chatId).future);
-        _scrollToBottom(jump: true);
-      } catch (_) {}
-    });
+  Future<void> _initialScroll() async {
+    try {
+      final list = await ref.read(messagesProvider(widget.chatId).future);
+      if (!mounted || list.isEmpty) return;
+
+      // Даём ScrollablePositionedList построиться.
+      await Future.delayed(const Duration(milliseconds: 150));
+      if (!mounted || _didInitialScroll) return;
+      if (!_scrollController.isAttached) return;
+
+      final myId = _myId();
+      if (myId.isEmpty) return;
+
+      final db = ref.read(databaseProvider);
+      if (db == null) return;
+
+      final hwm = await db.watchReadHwm(widget.chatId).first;
+      var myUpTo = 0;
+      for (final h in hwm) {
+        if (h.reader == myId && h.upTo > myUpTo) myUpTo = h.upTo;
+      }
+
+      var firstUnread = -1;
+      for (var i = 0; i < list.length; i++) {
+        final m = list[i];
+        if (m.from != myId && m.seq > myUpTo) {
+          firstUnread = i;
+          break;
+        }
+      }
+
+      if (!mounted) return;
+      _didInitialScroll = true;
+      if (firstUnread >= 0) {
+        _scrollController.jumpTo(index: firstUnread);
+      } else {
+        _scrollController.jumpTo(index: list.length - 1);
+      }
+    } catch (_) {}
   }
 
-  @override
-  void dispose() {
-    _readDebounce?.cancel();
-    _controller.dispose();
-    _scrollController.dispose();
-    _focusNode.dispose();
-    super.dispose();
+  void _onPositionsChanged() {
+    if (!_didInitialScroll) return;
+
+    final visible = _positionsListener.itemPositions.value;
+    if (visible.isEmpty) return;
+
+    var maxSeq = _maxVisibleSeq;
+    final myId = _myId();
+    for (final p in visible) {
+      if (p.index < 0 || p.index >= _messages.length) continue;
+      final m = _messages[p.index];
+      if (m.from == myId) continue;
+      if (m.seq > maxSeq) maxSeq = m.seq;
+    }
+
+    if (maxSeq > _maxVisibleSeq) {
+      _maxVisibleSeq = maxSeq;
+      _scheduleRead();
+    }
+  }
+
+  String _myId() {
+    return switch (ref.read(authProvider).value) {
+      AuthAuthenticated(:final clientId) => clientId,
+      _ => '',
+    };
   }
 
   Future<void> _send() async {
     final text = _controller.text.trim();
     if (text.isEmpty) return;
     _controller.clear();
-    // Фокус остаётся в поле — можно печатать дальше.
     _focusNode.requestFocus();
     await ref.read(outboxProvider.notifier).send(
           chatId: widget.chatId,
           payload: text,
         );
-    _scrollToBottom(jump: false);
+    // Скролл вниз сделает whenData при появлении нового сообщения.
   }
 
-  void _scrollToBottom({required bool jump}) {
+  void _scrollToBottom(int length) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollController.hasClients) return;
-      final max = _scrollController.position.maxScrollExtent;
-      if (jump) {
-        _scrollController.jumpTo(max);
-      } else {
-        _scrollController.animateTo(
-          max,
+      if (!_scrollController.isAttached) return;
+      final last = length - 1;
+      if (last >= 0) {
+        _scrollController.scrollTo(
+          index: last,
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeOut,
         );
@@ -91,12 +175,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   void _scheduleRead() {
     _readDebounce?.cancel();
-    _readDebounce = Timer(const Duration(milliseconds: 300), () {
+    _readDebounce = Timer(const Duration(milliseconds: 300), () async {
       if (!mounted || _maxVisibleSeq <= 0) return;
+      final seq = _maxVisibleSeq;
       ref.read(wsClientProvider).sendRead(
             chatId: widget.chatId,
-            upTo: _maxVisibleSeq,
+            upTo: seq,
           );
+      final db = ref.read(databaseProvider);
+      final myId = _myId();
+      if (db != null && myId.isNotEmpty) {
+        await db.upsertReadHwm(ReadHwmCompanion.insert(
+          chatId: widget.chatId,
+          reader: myId,
+          upTo: seq,
+          readTs: Value(DateTime.now().millisecondsSinceEpoch),
+        ));
+      }
     });
   }
 
@@ -119,75 +214,122 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final messages = ref.watch(messagesProvider(widget.chatId));
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final messagesAsync = ref.watch(messagesProvider(widget.chatId));
 
-    messages.whenData((list) {
-      if (list.length > _lastCount) {
-        _lastCount = list.length;
-        _scrollToBottom(jump: false);
+    messagesAsync.whenData((list) {
+      if (list.length > _messages.length) {
+        _messages = list;
+        if (_didInitialScroll) {
+          _scrollToBottom(list.length);
+        }
       } else {
-        _lastCount = list.length;
+        _messages = list;
       }
     });
 
-    final myId = switch (ref.watch(authProvider).value) {
-      AuthAuthenticated(:final clientId) => clientId,
-      _ => '',
-    };
+    final myId = _myId();
+    final opponentId = widget.opponentId;
+    final online = opponentId != null
+        ? (ref.watch(presenceProvider)[opponentId] ?? false)
+        : false;
 
     final title = widget.title ?? widget.chatId;
 
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      backgroundColor: isDark ? _darkBg : null,
+      appBar: AppBar(
+        backgroundColor: isDark ? _darkBg : null,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(title, style: const TextStyle(fontSize: 28)),
+            if (online) ...[
+              const SizedBox(width: 6),
+              const OnlineDot(),
+            ],
+          ],
+        ),
+      ),
       body: Column(
         children: [
           Expanded(
-            child: messages.when(
+            child: messagesAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (e, _) => Center(child: Text('Ошибка: $e')),
               data: (list) {
                 if (list.isEmpty) {
                   return const Center(child: Text('Нет сообщений'));
                 }
-                return ListView.builder(
-                  controller: _scrollController,
+                return ScrollablePositionedList.builder(
+                  key: ValueKey(widget.chatId),
+                  itemScrollController: _scrollController,
+                  itemPositionsListener: _positionsListener,
                   itemCount: list.length,
                   itemBuilder: (context, i) {
                     final m = list[i];
                     final isMine = m.from == myId;
                     final time = _formatTime(m.clientTs);
 
-                    final tile = ListTile(
-                      title: Align(
+                    final bubble = Container(
+                      padding: EdgeInsets.all(isDark ? 15 : 20),
+                      decoration: BoxDecoration(
+                        color: isDark ? _darkMsgBg : null,
+                        borderRadius: BorderRadius.circular(12),
+                        border: isDark
+                            ? null
+                            : Border.all(color: Colors.black12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: isMine
+                            ? CrossAxisAlignment.end
+                            : CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            m.payload,
+                            style: TextStyle(
+                              color: isDark ? _darkMsgText : null,
+                              fontSize: 24,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                isMine ? time : '${m.from}, $time',
+                                style: TextStyle(
+                                  color: isDark ? _darkTime : null,
+                                  fontSize: 20,
+                                ),
+                              ),
+                              if (isMine) ...[
+                                const SizedBox(width: 4),
+                                Icon(
+                                  _statusIcon(m.status),
+                                  size: 28,
+                                  color: isDark ? _darkCheck : null,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+
+                    return Padding(
+                      padding: EdgeInsets.only(
+                        left: isMine ? 100 : 8,
+                        right: isMine ? 8 : 100,
+                        top: 4,
+                        bottom: 4,
+                      ),
+                      child: Align(
                         alignment: isMine
                             ? Alignment.centerRight
                             : Alignment.centerLeft,
-                        child: Text(m.payload),
+                        child: bubble,
                       ),
-                      subtitle: isMine
-                          ? Row(
-                              mainAxisSize: MainAxisSize.min,
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                Text('$time · '),
-                                Icon(_statusIcon(m.status), size: 14),
-                              ],
-                            )
-                          : Text('${m.from}, $time'),
-                    );
-
-                    if (isMine) return tile;
-
-                    return VisibilityDetector(
-                      key: Key('msg-${m.chatId}-${m.seq}'),
-                      onVisibilityChanged: (info) {
-                        if (info.visibleFraction > 0.5 &&
-                            m.seq > _maxVisibleSeq) {
-                          _maxVisibleSeq = m.seq;
-                          _scheduleRead();
-                        }
-                      },
-                      child: tile,
                     );
                   },
                 );
@@ -208,15 +350,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       textInputAction: TextInputAction.newline,
                       minLines: 1,
                       maxLines: 6,
-                      decoration: const InputDecoration(
+                      style: TextStyle(
+                        color: isDark ? _darkMsgText : null,
+                        fontSize: 20,
+                      ),
+                      decoration: InputDecoration(
                         hintText: 'Сообщение',
-                        border: OutlineInputBorder(),
+                        hintStyle: const TextStyle(fontSize: 20),
+                        filled: isDark,
+                        fillColor: isDark ? _darkInputBg : null,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: isDark
+                              ? BorderSide.none
+                              : const BorderSide(),
+                        ),
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   IconButton.filled(
-                    icon: const Icon(Icons.send),
+                    icon: const Icon(Icons.send, size: 32),
                     onPressed: _send,
                   ),
                 ],

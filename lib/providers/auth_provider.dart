@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/database.dart';
 import 'data_providers.dart';
 import 'outbox_provider.dart';
+import 'presence_provider.dart';
 
 const String kClientSlot =
     String.fromEnvironment('CLIENT_ID', defaultValue: 'default');
@@ -150,6 +151,8 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     if (db == null) return;
 
     final chats = (frame['chats'] as List<dynamic>? ?? []);
+    final presence = ref.read(presenceProvider.notifier);
+
     for (final raw in chats) {
       final c = raw as Map<String, dynamic>;
       final chatId = c['chat_id'] as String;
@@ -158,6 +161,12 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
           .toList();
       final lastSeq = (c['last_seq'] as int?) ?? 0;
       await db.upsertChat(chatId, members, lastSeq);
+
+      // Снимок presence из auth_ok.
+      final p = c['presence'] as Map<String, dynamic>? ?? {};
+      for (final e in p.entries) {
+        presence.set(e.key, e.value as bool);
+      }
     }
 
     final hwm = (frame['read_hwm'] as List<dynamic>? ?? []);
@@ -206,7 +215,6 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     ws.sendAck(chatId: chatId, seq: seq);
     if (inserted) {
       await db.updateChatLastSeq(chatId, seq);
-      // read шлёт ChatScreen по видимости (VisibilityDetector), не здесь.
     }
   }
 

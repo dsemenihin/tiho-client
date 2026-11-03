@@ -100,6 +100,23 @@ class AppDatabase extends _$AppDatabase {
         .watch();
   }
 
+  /// Последнее сообщение по каждому чату (для превью в списке чатов).
+  /// Сортировка по clientTs (хронология), затем seq (тай-брейк).
+  Stream<Map<String, Message>> watchLastMessages() {
+    final query = select(messages)
+      ..orderBy([
+        (t) => OrderingTerm.desc(t.clientTs),
+        (t) => OrderingTerm.desc(t.seq),
+      ]);
+    return query.watch().map((all) {
+      final out = <String, Message>{};
+      for (final m in all) {
+        out.putIfAbsent(m.chatId, () => m);
+      }
+      return out;
+    });
+  }
+
   Future<void> updateMessageStatus(String chatId, int seq, String status) {
     return (update(messages)
           ..where((t) => t.chatId.equals(chatId) & t.seq.equals(seq)))
