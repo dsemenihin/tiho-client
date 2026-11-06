@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data/database.dart';
 import '../providers/auth_provider.dart';
@@ -20,6 +22,8 @@ const _darkMsgBg = Color(0xFF2A2F33);
 const _darkMsgText = Color(0xFFF5F5F5);
 const _darkTime = Color(0xFF737F87);
 const _darkCheck = Color(0xFF40E6C5);
+
+final _urlRegex = RegExp(r'https?://[^\s]+');
 
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({
@@ -83,7 +87,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final list = await ref.read(messagesProvider(widget.chatId).future);
       if (!mounted || list.isEmpty) return;
 
-      // Даём ScrollablePositionedList построиться.
       await Future.delayed(const Duration(milliseconds: 150));
       if (!mounted || _didInitialScroll) return;
       if (!_scrollController.isAttached) return;
@@ -156,7 +159,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           chatId: widget.chatId,
           payload: text,
         );
-    // Скролл вниз сделает whenData при появлении нового сообщения.
   }
 
   void _scrollToBottom(int length) {
@@ -210,6 +212,40 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     final ymd = '${dt.year}-${two(dt.month)}-${two(dt.day)}';
     return '$ymd $hhmm';
+  }
+
+  Widget _buildMessageText(String text, bool isDark) {
+    final baseStyle = TextStyle(
+      color: isDark ? _darkMsgText : null,
+      fontSize: 24,
+    );
+    final linkStyle = baseStyle.copyWith(
+      color: isDark ? _darkCheck : Colors.blue,
+      decoration: TextDecoration.underline,
+    );
+
+    final spans = <InlineSpan>[];
+    var last = 0;
+    for (final match in _urlRegex.allMatches(text)) {
+      if (match.start > last) {
+        spans.add(TextSpan(
+          text: text.substring(last, match.start),
+          style: baseStyle,
+        ));
+      }
+      final url = match.group(0)!;
+      spans.add(TextSpan(
+        text: url,
+        style: linkStyle,
+        recognizer: _LinkRecognizer(url),
+      ));
+      last = match.end;
+    }
+    if (last < text.length) {
+      spans.add(TextSpan(text: text.substring(last), style: baseStyle));
+    }
+
+    return SelectableText.rich(TextSpan(children: spans));
   }
 
   @override
@@ -285,13 +321,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             ? CrossAxisAlignment.end
                             : CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            m.payload,
-                            style: TextStyle(
-                              color: isDark ? _darkMsgText : null,
-                              fontSize: 24,
-                            ),
-                          ),
+                          _buildMessageText(m.payload, isDark),
                           const SizedBox(height: 4),
                           Row(
                             mainAxisSize: MainAxisSize.min,
@@ -391,5 +421,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       default:
         return Icons.schedule;
     }
+  }
+}
+
+class _LinkRecognizer extends TapGestureRecognizer {
+  _LinkRecognizer(String url) {
+    onTap = () async {
+      final uri = Uri.tryParse(url);
+      if (uri == null) return;
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+    };
   }
 }
