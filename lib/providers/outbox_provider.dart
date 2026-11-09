@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -13,6 +15,7 @@ class OutboxNotifier extends Notifier<void> {
   Future<void> send({
     required String chatId,
     required String payload,
+    Map<String, dynamic>? replyTo,
   }) async {
     final db = ref.read(databaseProvider);
     if (db == null) return;
@@ -20,6 +23,7 @@ class OutboxNotifier extends Notifier<void> {
     final clientMsgId = const Uuid().v4();
     final clientTs = DateTime.now().millisecondsSinceEpoch;
     final myId = _myClientId();
+    final replyToJson = replyTo != null ? jsonEncode(replyTo) : null;
 
     final tempSeq = -DateTime.now().microsecondsSinceEpoch;
 
@@ -32,6 +36,7 @@ class OutboxNotifier extends Notifier<void> {
           enc: const Value('none'),
           status: const Value('pending'),
           clientTs: Value(clientTs),
+          replyToJson: Value(replyToJson),
         ));
 
     await db.enqueueOutbox(OutboxCompanion.insert(
@@ -39,21 +44,20 @@ class OutboxNotifier extends Notifier<void> {
       chatId: chatId,
       payload: payload,
       clientTs: clientTs,
+      replyToJson: Value(replyToJson),
     ));
 
     final ok = ws.sendMsg(
       chatId: chatId,
       clientMsgId: clientMsgId,
       payload: payload,
+      replyTo: replyTo,
     );
     if (!ok) {
       await db.updateMessageStatusByClientMsgId(clientMsgId, 'queued');
     }
   }
 
-  /// Повторно отправить всё, что накопилось в outbox (сервер был мёртв).
-  /// Вызывается после auth_ok (реконнект). Сервер дедуплицирует по
-  /// client_msg_id (seen), так что повтор безопасен.
   Future<void> resendAll() async {
     final db = ref.read(databaseProvider);
     if (db == null) return;
@@ -62,10 +66,17 @@ class OutboxNotifier extends Notifier<void> {
 
     final pending = await db.pendingOutbox();
     for (final row in pending) {
+      Map<String, dynamic>? replyTo;
+      if (row.replyToJson != null) {
+        try {
+          replyTo = jsonDecode(row.replyToJson!) as Map<String, dynamic>;
+        } catch (_) {}
+      }
       final ok = ws.sendMsg(
         chatId: row.chatId,
         clientMsgId: row.clientMsgId,
         payload: row.payload,
+        replyTo: replyTo,
       );
       if (!ok) break;
       await db.incrementAttempts(row.clientMsgId);

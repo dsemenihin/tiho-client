@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/gestures.dart';
@@ -55,6 +56,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   int _maxVisibleSeq = 0;
   Timer? _readDebounce;
   bool _didInitialScroll = false;
+
+  Message? _replyTo;
 
   @override
   void initState() {
@@ -161,11 +164,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _send() async {
     final text = _controller.text.trim();
     if (text.isEmpty) return;
+    Map<String, dynamic>? replyTo;
+    final r = _replyTo;
+    if (r != null) {
+      replyTo = {
+        'seq': r.seq,
+        'from': r.from,
+        'preview': previewText(r.payload),
+      };
+    }
     _controller.clear();
+    _replyTo = null;
     _focusNode.requestFocus();
     await ref.read(outboxProvider.notifier).send(
           chatId: widget.chatId,
           payload: text,
+          replyTo: replyTo,
         );
   }
 
@@ -217,6 +231,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         );
       }
     });
+  }
+
+  void _scrollToSeq(int seq) {
+    final idx = _messages.indexWhere((m) => m.seq == seq);
+    if (idx < 0) return;
+    _scrollController.scrollTo(
+      index: idx,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+    );
   }
 
   void _scheduleRead() {
@@ -289,7 +313,114 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       spans.add(TextSpan(text: text.substring(last), style: baseStyle));
     }
 
-    return SelectableText.rich(TextSpan(children: spans));
+    return Text.rich(TextSpan(children: spans));
+  }
+
+  Future<void> _showMessageMenu(
+    BuildContext context,
+    Message m,
+    Offset globalPos,
+  ) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final result = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(globalPos.dx, globalPos.dy, 0, 0),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        const PopupMenuItem<String>(
+          value: 'reply',
+          child: Row(
+            children: [
+              Icon(Icons.reply),
+              SizedBox(width: 8),
+              Text('Ответить', style: TextStyle(fontSize: 20)),
+            ],
+          ),
+        ),
+        const PopupMenuItem<String>(
+          value: 'copy',
+          child: Row(
+            children: [
+              Icon(Icons.copy),
+              SizedBox(width: 8),
+              Text('Копировать', style: TextStyle(fontSize: 20)),
+            ],
+          ),
+        ),
+        const PopupMenuItem<String>(
+          value: 'forward',
+          enabled: false,
+          child: Row(
+            children: [
+              Icon(Icons.forward),
+              SizedBox(width: 8),
+              Text('Переслать (скоро)', style: TextStyle(fontSize: 20)),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (!mounted) return;
+    if (result == 'reply') {
+      setState(() => _replyTo = m);
+      _focusNode.requestFocus();
+    } else if (result == 'copy') {
+      await Clipboard.setData(ClipboardData(text: m.payload));
+    }
+  }
+
+  Map<String, dynamic>? _parseReply(Message m) {
+    if (m.replyToJson == null) return null;
+    try {
+      return jsonDecode(m.replyToJson!) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Widget _replyBlock(
+    Map<String, dynamic> reply,
+    bool isDark,
+    void Function(int seq) onTap,
+  ) {
+    final from = (reply['from'] as String?) ?? '?';
+    final preview = (reply['preview'] as String?) ?? '';
+    final seq = (reply['seq'] as int?) ?? 0;
+    final color = isDark ? _darkTime : Colors.black54;
+
+    return GestureDetector(
+      onTap: seq > 0 ? () => onTap(seq) : null,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          border: Border(
+            left: BorderSide(color: color, width: 3),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              from,
+              style: TextStyle(
+                color: color,
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            Text(
+              preview,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: color, fontSize: 16),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -357,6 +488,39 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     final m = list[i];
                     final isMine = m.from == myId;
                     final time = _formatTime(m.clientTs);
+                    final reply = _parseReply(m);
+
+                    final content = Column(
+                      crossAxisAlignment: isMine
+                          ? CrossAxisAlignment.end
+                          : CrossAxisAlignment.start,
+                      children: [
+                        if (reply != null)
+                          _replyBlock(reply, isDark, _scrollToSeq),
+                        _buildMessageText(m.payload, isDark),
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              isMine ? time : '${m.from}, $time',
+                              style: TextStyle(
+                                color: isDark ? _darkTime : null,
+                                fontSize: 20,
+                              ),
+                            ),
+                            if (isMine) ...[
+                              const SizedBox(width: 4),
+                              Icon(
+                                _statusIcon(m.status),
+                                size: 28,
+                                color: isDark ? _darkCheck : null,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    );
 
                     final bubble = Container(
                       padding: EdgeInsets.all(isDark ? 15 : 20),
@@ -367,49 +531,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             ? null
                             : Border.all(color: Colors.black12),
                       ),
-                      child: Column(
-                        crossAxisAlignment: isMine
-                            ? CrossAxisAlignment.end
-                            : CrossAxisAlignment.start,
-                        children: [
-                          _buildMessageText(m.payload, isDark),
-                          const SizedBox(height: 4),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                isMine ? time : '${m.from}, $time',
-                                style: TextStyle(
-                                  color: isDark ? _darkTime : null,
-                                  fontSize: 20,
-                                ),
-                              ),
-                              if (isMine) ...[
-                                const SizedBox(width: 4),
-                                Icon(
-                                  _statusIcon(m.status),
-                                  size: 28,
-                                  color: isDark ? _darkCheck : null,
-                                ),
-                              ],
-                            ],
-                          ),
-                        ],
-                      ),
+                      child: content,
                     );
 
-                    return Padding(
-                      padding: EdgeInsets.only(
-                        left: isMine ? 100 : 8,
-                        right: isMine ? 8 : 100,
-                        top: 4,
-                        bottom: 4,
-                      ),
-                      child: Align(
-                        alignment: isMine
-                            ? Alignment.centerRight
-                            : Alignment.centerLeft,
-                        child: bubble,
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onLongPress: () {
+                        final box = context.findRenderObject() as RenderBox?;
+                        final pos = box != null
+                            ? box.localToGlobal(Offset.zero)
+                            : Offset.zero;
+                        _showMessageMenu(context, m, pos);
+                      },
+                      onSecondaryTapDown: (d) =>
+                          _showMessageMenu(context, m, d.globalPosition),
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          left: isMine ? 100 : 8,
+                          right: isMine ? 8 : 100,
+                          top: 4,
+                          bottom: 4,
+                        ),
+                        child: Align(
+                          alignment: isMine
+                              ? Alignment.centerRight
+                              : Alignment.centerLeft,
+                          child: bubble,
+                        ),
                       ),
                     );
                   },
@@ -417,6 +565,43 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               },
             ),
           ),
+          if (_replyTo != null)
+            Container(
+              color: isDark ? _darkMsgBg : Colors.black12,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'В ответ ${_replyTo!.from}',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? _darkMsgText : null,
+                          ),
+                        ),
+                        Text(
+                          previewText(_replyTo!.payload),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 16,
+                            color: isDark ? _darkTime : Colors.black54,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => setState(() => _replyTo = null),
+                  ),
+                ],
+              ),
+            ),
           SafeArea(
             child: Padding(
               padding: const EdgeInsets.all(8),
@@ -473,6 +658,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         return Icons.schedule;
     }
   }
+}
+
+String previewText(String payload, {int maxChars = 60}) {
+  var s = payload.trim();
+  s = s.replaceAll(RegExp(r'[\r\n]+'), ' ');
+  s = s.replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '');
+  s = s.trim();
+  if (s.length > maxChars) {
+    s = '${s.substring(0, maxChars)}...';
+  }
+  return s;
 }
 
 class _LinkRecognizer extends TapGestureRecognizer {

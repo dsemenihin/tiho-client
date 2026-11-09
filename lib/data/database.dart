@@ -26,6 +26,7 @@ class Messages extends Table {
   TextColumn get status => text().withDefault(const Constant('pending'))();
   IntColumn get clientTs => integer().withDefault(const Constant(0))();
   IntColumn get serverTs => integer().withDefault(const Constant(0))();
+  TextColumn get replyToJson => text().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
 
   @override
@@ -37,6 +38,7 @@ class Outbox extends Table {
   TextColumn get chatId => text()();
   TextColumn get payload => text()();
   IntColumn get clientTs => integer()();
+  TextColumn get replyToJson => text().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   IntColumn get attempts => integer().withDefault(const Constant(0))();
 
@@ -60,8 +62,9 @@ class AppDatabase extends _$AppDatabase {
 
   final String clientId;
 
+  // Удалите messenger_*.sqlite при изменении схемы (rm).
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   // ---------- Chats ----------
 

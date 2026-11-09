@@ -8,9 +8,6 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 const Duration _connectTimeout = Duration(seconds: 5);
 
-/// Одно WebSocket-соединение с сервером.
-/// Использует dart:io WebSocket.connect — надёжно на Linux/Android/iOS,
-/// не кеширует состояние после неудачных попыток.
 class WsClient {
   WsClient({required this.url});
 
@@ -40,7 +37,6 @@ class WsClient {
   Future<void> _open() async {
     await _closeChannel();
 
-    // dart:io WebSocket.connect — бросает при ошибке, timeout на connect.
     final ws = await WebSocket.connect(url).timeout(_connectTimeout);
     final channel = IOWebSocketChannel(ws);
     _channel = channel;
@@ -86,9 +82,7 @@ class WsClient {
 
   void _startPing() {
     _pingTimer?.cancel();
-    _pingTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      // сервер сам шлёт ping; мы лишь следим, что соединение живое
-    });
+    _pingTimer = Timer.periodic(const Duration(seconds: 30), (_) {});
     _resetPongTimeout();
   }
 
@@ -127,6 +121,7 @@ class WsClient {
     required String clientMsgId,
     required String payload,
     String enc = 'none',
+    Map<String, dynamic>? replyTo,
   }) {
     return send({
       'type': 'msg',
@@ -135,6 +130,7 @@ class WsClient {
       'enc': enc,
       'payload': payload,
       'client_ts': DateTime.now().millisecondsSinceEpoch,
+      if (replyTo != null) 'reply_to': replyTo,
     });
   }
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -162,7 +163,6 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       final lastSeq = (c['last_seq'] as int?) ?? 0;
       await db.upsertChat(chatId, members, lastSeq);
 
-      // Снимок presence из auth_ok.
       final p = c['presence'] as Map<String, dynamic>? ?? {};
       for (final e in p.entries) {
         presence.set(e.key, e.value as bool);
@@ -198,6 +198,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final enc = (frame['enc'] as String?) ?? 'none';
     final clientTs = (frame['client_ts'] as int?) ?? 0;
     final serverTs = (frame['server_ts'] as int?) ?? 0;
+    final replyTo = frame['reply_to'];
+    final replyToJson =
+        replyTo != null ? jsonEncode(replyTo) : null;
 
     final inserted = await db.insertMessageIfAbsent(
       MessagesCompanion.insert(
@@ -210,6 +213,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         status: const Value('delivered'),
         clientTs: Value(clientTs),
         serverTs: Value(serverTs),
+        replyToJson: Value(replyToJson),
       ),
     );
     ws.sendAck(chatId: chatId, seq: seq);
