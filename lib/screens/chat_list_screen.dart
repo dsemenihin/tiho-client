@@ -45,7 +45,6 @@ class ChatListScreen extends ConsumerWidget {
       _ => '?',
     };
 
-    // Базовые размеры: 28 для имени, 20 для превью (было 14 и 10).
     final nameStyle = TextStyle(
       color: isDark ? _darkName : null,
       fontWeight: FontWeight.w500,
@@ -72,19 +71,26 @@ class ChatListScreen extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Ошибка: $e')),
         data: (list) {
-          return ListView.separated(
+          return ListView.builder(
             itemCount: list.length + 1,
-            separatorBuilder: (_, __) => const Divider(height: 1),
             itemBuilder: (context, i) {
+              // Раздел «Настройки» внизу, с Divider перед ним.
               if (i == list.length) {
-                return ListTile(
-                  leading: const Icon(Icons.settings, size: 28),
-                  title: const Text('Настройки', style: TextStyle(fontSize: 28)),
-                  onTap: () {
-                    Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => const SettingsScreen(),
-                    ));
-                  },
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.settings, size: 28),
+                      title: const Text('Настройки',
+                          style: TextStyle(fontSize: 28)),
+                      onTap: () {
+                        Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const SettingsScreen(),
+                        ));
+                      },
+                    ),
+                  ],
                 );
               }
 
@@ -132,6 +138,7 @@ class ChatListScreen extends ConsumerWidget {
                       chatId: chat.chatId,
                       title: opponent,
                       opponentId: opponent,
+                      membersJson: chat.membersJson,
                     ),
                   ));
                 },

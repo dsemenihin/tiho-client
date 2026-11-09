@@ -100,8 +100,6 @@ class AppDatabase extends _$AppDatabase {
         .watch();
   }
 
-  /// Последнее сообщение по каждому чату (для превью в списке чатов).
-  /// Сортировка по clientTs (хронология), затем seq (тай-брейк).
   Stream<Map<String, Message>> watchLastMessages() {
     final query = select(messages)
       ..orderBy([
@@ -145,6 +143,11 @@ class AppDatabase extends _$AppDatabase {
               t.seq.isSmallerOrEqualValue(upTo) &
               t.status.isNotValue('read')))
         .write(const MessagesCompanion(status: Value('read')));
+  }
+
+  Future<void> clearChatMessages(String chatId) async {
+    await (delete(messages)..where((t) => t.chatId.equals(chatId))).go();
+    await (delete(outbox)..where((t) => t.chatId.equals(chatId))).go();
   }
 
   // ---------- Outbox ----------

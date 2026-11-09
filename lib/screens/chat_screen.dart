@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 
 import '../data/database.dart';
 import '../providers/auth_provider.dart';
@@ -31,10 +32,12 @@ class ChatScreen extends ConsumerStatefulWidget {
     required this.chatId,
     this.title,
     this.opponentId,
+    this.membersJson,
   });
   final String chatId;
   final String? title;
   final String? opponentId;
+  final String? membersJson;
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
@@ -150,6 +153,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     };
   }
 
+  bool _isDeepSeekChat() {
+    final members = widget.membersJson ?? '';
+    return members.toLowerCase().split(',').contains('deepseek');
+  }
+
   Future<void> _send() async {
     final text = _controller.text.trim();
     if (text.isEmpty) return;
@@ -159,6 +167,42 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           chatId: widget.chatId,
           payload: text,
         );
+  }
+
+  Future<void> _confirmClear(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Очистить чат?'),
+        content: const Text(
+          'История сообщений будет удалена на этом устройстве. '
+          'У собеседника история останется.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Очистить'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    await db.clearChatMessages(widget.chatId);
+
+    if (_isDeepSeekChat()) {
+      ref.read(wsClientProvider).sendMsg(
+            chatId: widget.chatId,
+            clientMsgId: const Uuid().v4(),
+            payload: '/reset',
+          );
+    }
   }
 
   void _scrollToBottom(int length) {
@@ -286,6 +330,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ],
           ],
         ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.delete_outline),
+            tooltip: 'Очистить чат',
+            onPressed: () => _confirmClear(context),
+          ),
+        ],
       ),
       body: Column(
         children: [
