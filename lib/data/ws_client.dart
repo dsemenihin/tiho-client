@@ -122,6 +122,7 @@ class WsClient {
     required String payload,
     String enc = 'none',
     Map<String, dynamic>? replyTo,
+    Map<String, dynamic>? forwardedFrom,
   }) {
     return send({
       'type': 'msg',
@@ -131,6 +132,7 @@ class WsClient {
       'payload': payload,
       'client_ts': DateTime.now().millisecondsSinceEpoch,
       if (replyTo != null) 'reply_to': replyTo,
+      if (forwardedFrom != null) 'forwarded_from': forwardedFrom,
     });
   }
 

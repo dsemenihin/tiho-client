@@ -16,7 +16,7 @@ import '../providers/data_providers.dart';
 import '../providers/messages_provider.dart';
 import '../providers/outbox_provider.dart';
 import '../providers/presence_provider.dart';
-import 'chat_list_screen.dart' show OnlineDot;
+import 'chat_list_screen.dart' show OnlineDot, chatsProvider;
 
 const _darkBg = Color(0xFF18191D);
 const _darkInputBg = Color(0xFF282E33);
@@ -351,12 +351,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ),
         const PopupMenuItem<String>(
           value: 'forward',
-          enabled: false,
           child: Row(
             children: [
               Icon(Icons.forward),
               SizedBox(width: 8),
-              Text('Переслать (скоро)', style: TextStyle(fontSize: 20)),
+              Text('Переслать', style: TextStyle(fontSize: 20)),
             ],
           ),
         ),
@@ -368,13 +367,72 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _focusNode.requestFocus();
     } else if (result == 'copy') {
       await Clipboard.setData(ClipboardData(text: m.payload));
+    } else if (result == 'forward') {
+      await _showForwardSheet(m);
     }
+  }
+
+  Future<void> _showForwardSheet(Message m) async {
+    final chatsAsync = ref.read(chatsProvider);
+    final chats = chatsAsync.value ?? const <Chat>[];
+
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        if (chats.isEmpty) {
+          return const Padding(
+            padding: EdgeInsets.all(24),
+            child: Text('Нет чатов', style: TextStyle(fontSize: 20)),
+          );
+        }
+        return ListView.builder(
+          itemCount: chats.length,
+          itemBuilder: (c, i) {
+            final chat = chats[i];
+            final myId = _myId();
+            final opponent = chat.membersJson
+                .split(',')
+                .firstWhere((p) => p.isNotEmpty && p != myId,
+                    orElse: () => chat.chatId);
+            return ListTile(
+              leading: const Icon(Icons.chat),
+              title: Text(opponent, style: const TextStyle(fontSize: 20)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _forwardTo(chat.chatId, m);
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _forwardTo(String targetChatId, Message m) async {
+    await ref.read(outboxProvider.notifier).send(
+          chatId: targetChatId,
+          payload: m.payload,
+          forwardedFrom: {
+            'chat_id': m.chatId,
+            'from': m.from,
+            'seq': m.seq,
+          },
+        );
   }
 
   Map<String, dynamic>? _parseReply(Message m) {
     if (m.replyToJson == null) return null;
     try {
       return jsonDecode(m.replyToJson!) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Map<String, dynamic>? _parseForwarded(Message m) {
+    if (m.forwardedFromJson == null) return null;
+    try {
+      return jsonDecode(m.forwardedFromJson!) as Map<String, dynamic>;
     } catch (_) {
       return null;
     }
@@ -418,6 +476,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               style: TextStyle(color: color, fontSize: 16),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _forwardedBlock(Map<String, dynamic> fwd, bool isDark) {
+    final from = (fwd['from'] as String?) ?? '?';
+    final color = isDark ? _darkTime : Colors.black54;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        border: Border(
+          left: BorderSide(color: color, width: 3),
+        ),
+      ),
+      child: Text(
+        'Переслано из $from',
+        style: TextStyle(
+          color: color,
+          fontSize: 16,
+          fontWeight: FontWeight.bold,
         ),
       ),
     );
@@ -489,12 +570,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     final isMine = m.from == myId;
                     final time = _formatTime(m.clientTs);
                     final reply = _parseReply(m);
+                    final forwarded = _parseForwarded(m);
 
                     final content = Column(
                       crossAxisAlignment: isMine
                           ? CrossAxisAlignment.end
                           : CrossAxisAlignment.start,
                       children: [
+                        if (forwarded != null)
+                          _forwardedBlock(forwarded, isDark),
                         if (reply != null)
                           _replyBlock(reply, isDark, _scrollToSeq),
                         _buildMessageText(m.payload, isDark),

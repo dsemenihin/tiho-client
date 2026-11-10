@@ -27,6 +27,7 @@ class Messages extends Table {
   IntColumn get clientTs => integer().withDefault(const Constant(0))();
   IntColumn get serverTs => integer().withDefault(const Constant(0))();
   TextColumn get replyToJson => text().nullable()();
+  TextColumn get forwardedFromJson => text().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
 
   @override
@@ -39,6 +40,7 @@ class Outbox extends Table {
   TextColumn get payload => text()();
   IntColumn get clientTs => integer()();
   TextColumn get replyToJson => text().nullable()();
+  TextColumn get forwardedFromJson => text().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   IntColumn get attempts => integer().withDefault(const Constant(0))();
 
@@ -62,9 +64,13 @@ class AppDatabase extends _$AppDatabase {
 
   final String clientId;
 
-  // Удалите messenger_*.sqlite при изменении схемы (rm).
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
+
+  // Для MVP: при смене схемы — пересоздать таблицы (данные теряются,
+  // приложение не падает). destructiveFallback — стандартный путь Drift.
+  @override
+  MigrationStrategy get migration => destructiveFallback;
 
   // ---------- Chats ----------
 

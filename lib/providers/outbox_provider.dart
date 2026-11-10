@@ -16,6 +16,7 @@ class OutboxNotifier extends Notifier<void> {
     required String chatId,
     required String payload,
     Map<String, dynamic>? replyTo,
+    Map<String, dynamic>? forwardedFrom,
   }) async {
     final db = ref.read(databaseProvider);
     if (db == null) return;
@@ -24,6 +25,8 @@ class OutboxNotifier extends Notifier<void> {
     final clientTs = DateTime.now().millisecondsSinceEpoch;
     final myId = _myClientId();
     final replyToJson = replyTo != null ? jsonEncode(replyTo) : null;
+    final forwardedJson =
+        forwardedFrom != null ? jsonEncode(forwardedFrom) : null;
 
     final tempSeq = -DateTime.now().microsecondsSinceEpoch;
 
@@ -37,6 +40,7 @@ class OutboxNotifier extends Notifier<void> {
           status: const Value('pending'),
           clientTs: Value(clientTs),
           replyToJson: Value(replyToJson),
+          forwardedFromJson: Value(forwardedJson),
         ));
 
     await db.enqueueOutbox(OutboxCompanion.insert(
@@ -45,6 +49,7 @@ class OutboxNotifier extends Notifier<void> {
       payload: payload,
       clientTs: clientTs,
       replyToJson: Value(replyToJson),
+      forwardedFromJson: Value(forwardedJson),
     ));
 
     final ok = ws.sendMsg(
@@ -52,6 +57,7 @@ class OutboxNotifier extends Notifier<void> {
       clientMsgId: clientMsgId,
       payload: payload,
       replyTo: replyTo,
+      forwardedFrom: forwardedFrom,
     );
     if (!ok) {
       await db.updateMessageStatusByClientMsgId(clientMsgId, 'queued');
@@ -72,11 +78,19 @@ class OutboxNotifier extends Notifier<void> {
           replyTo = jsonDecode(row.replyToJson!) as Map<String, dynamic>;
         } catch (_) {}
       }
+      Map<String, dynamic>? forwardedFrom;
+      if (row.forwardedFromJson != null) {
+        try {
+          forwardedFrom =
+              jsonDecode(row.forwardedFromJson!) as Map<String, dynamic>;
+        } catch (_) {}
+      }
       final ok = ws.sendMsg(
         chatId: row.chatId,
         clientMsgId: row.clientMsgId,
         payload: row.payload,
         replyTo: replyTo,
+        forwardedFrom: forwardedFrom,
       );
       if (!ok) break;
       await db.incrementAttempts(row.clientMsgId);

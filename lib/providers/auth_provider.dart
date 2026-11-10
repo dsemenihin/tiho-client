@@ -199,8 +199,10 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final clientTs = (frame['client_ts'] as int?) ?? 0;
     final serverTs = (frame['server_ts'] as int?) ?? 0;
     final replyTo = frame['reply_to'];
-    final replyToJson =
-        replyTo != null ? jsonEncode(replyTo) : null;
+    final replyToJson = replyTo != null ? jsonEncode(replyTo) : null;
+    final forwardedFrom = frame['forwarded_from'];
+    final forwardedFromJson =
+        forwardedFrom != null ? jsonEncode(forwardedFrom) : null;
 
     final inserted = await db.insertMessageIfAbsent(
       MessagesCompanion.insert(
@@ -214,6 +216,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         clientTs: Value(clientTs),
         serverTs: Value(serverTs),
         replyToJson: Value(replyToJson),
+        forwardedFromJson: Value(forwardedFromJson),
       ),
     );
     ws.sendAck(chatId: chatId, seq: seq);

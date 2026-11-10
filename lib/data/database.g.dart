@@ -377,6 +377,18 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _forwardedFromJsonMeta = const VerificationMeta(
+    'forwardedFromJson',
+  );
+  @override
+  late final GeneratedColumn<String> forwardedFromJson =
+      GeneratedColumn<String>(
+        'forwarded_from_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -401,6 +413,7 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
     clientTs,
     serverTs,
     replyToJson,
+    forwardedFromJson,
     createdAt,
   ];
   @override
@@ -491,6 +504,15 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
         ),
       );
     }
+    if (data.containsKey('forwarded_from_json')) {
+      context.handle(
+        _forwardedFromJsonMeta,
+        forwardedFromJson.isAcceptableOrUnknown(
+          data['forwarded_from_json']!,
+          _forwardedFromJsonMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -546,6 +568,10 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
         DriftSqlType.string,
         data['${effectivePrefix}reply_to_json'],
       ),
+      forwardedFromJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}forwarded_from_json'],
+      ),
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -570,6 +596,7 @@ class Message extends DataClass implements Insertable<Message> {
   final int clientTs;
   final int serverTs;
   final String? replyToJson;
+  final String? forwardedFromJson;
   final DateTime createdAt;
   const Message({
     required this.chatId,
@@ -582,6 +609,7 @@ class Message extends DataClass implements Insertable<Message> {
     required this.clientTs,
     required this.serverTs,
     this.replyToJson,
+    this.forwardedFromJson,
     required this.createdAt,
   });
   @override
@@ -598,6 +626,9 @@ class Message extends DataClass implements Insertable<Message> {
     map['server_ts'] = Variable<int>(serverTs);
     if (!nullToAbsent || replyToJson != null) {
       map['reply_to_json'] = Variable<String>(replyToJson);
+    }
+    if (!nullToAbsent || forwardedFromJson != null) {
+      map['forwarded_from_json'] = Variable<String>(forwardedFromJson);
     }
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
@@ -617,6 +648,9 @@ class Message extends DataClass implements Insertable<Message> {
       replyToJson: replyToJson == null && nullToAbsent
           ? const Value.absent()
           : Value(replyToJson),
+      forwardedFromJson: forwardedFromJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(forwardedFromJson),
       createdAt: Value(createdAt),
     );
   }
@@ -637,6 +671,9 @@ class Message extends DataClass implements Insertable<Message> {
       clientTs: serializer.fromJson<int>(json['clientTs']),
       serverTs: serializer.fromJson<int>(json['serverTs']),
       replyToJson: serializer.fromJson<String?>(json['replyToJson']),
+      forwardedFromJson: serializer.fromJson<String?>(
+        json['forwardedFromJson'],
+      ),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
   }
@@ -654,6 +691,7 @@ class Message extends DataClass implements Insertable<Message> {
       'clientTs': serializer.toJson<int>(clientTs),
       'serverTs': serializer.toJson<int>(serverTs),
       'replyToJson': serializer.toJson<String?>(replyToJson),
+      'forwardedFromJson': serializer.toJson<String?>(forwardedFromJson),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
   }
@@ -669,6 +707,7 @@ class Message extends DataClass implements Insertable<Message> {
     int? clientTs,
     int? serverTs,
     Value<String?> replyToJson = const Value.absent(),
+    Value<String?> forwardedFromJson = const Value.absent(),
     DateTime? createdAt,
   }) => Message(
     chatId: chatId ?? this.chatId,
@@ -681,6 +720,9 @@ class Message extends DataClass implements Insertable<Message> {
     clientTs: clientTs ?? this.clientTs,
     serverTs: serverTs ?? this.serverTs,
     replyToJson: replyToJson.present ? replyToJson.value : this.replyToJson,
+    forwardedFromJson: forwardedFromJson.present
+        ? forwardedFromJson.value
+        : this.forwardedFromJson,
     createdAt: createdAt ?? this.createdAt,
   );
   Message copyWithCompanion(MessagesCompanion data) {
@@ -699,6 +741,9 @@ class Message extends DataClass implements Insertable<Message> {
       replyToJson: data.replyToJson.present
           ? data.replyToJson.value
           : this.replyToJson,
+      forwardedFromJson: data.forwardedFromJson.present
+          ? data.forwardedFromJson.value
+          : this.forwardedFromJson,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
   }
@@ -716,6 +761,7 @@ class Message extends DataClass implements Insertable<Message> {
           ..write('clientTs: $clientTs, ')
           ..write('serverTs: $serverTs, ')
           ..write('replyToJson: $replyToJson, ')
+          ..write('forwardedFromJson: $forwardedFromJson, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
@@ -733,6 +779,7 @@ class Message extends DataClass implements Insertable<Message> {
     clientTs,
     serverTs,
     replyToJson,
+    forwardedFromJson,
     createdAt,
   );
   @override
@@ -749,6 +796,7 @@ class Message extends DataClass implements Insertable<Message> {
           other.clientTs == this.clientTs &&
           other.serverTs == this.serverTs &&
           other.replyToJson == this.replyToJson &&
+          other.forwardedFromJson == this.forwardedFromJson &&
           other.createdAt == this.createdAt);
 }
 
@@ -763,6 +811,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
   final Value<int> clientTs;
   final Value<int> serverTs;
   final Value<String?> replyToJson;
+  final Value<String?> forwardedFromJson;
   final Value<DateTime> createdAt;
   final Value<int> rowid;
   const MessagesCompanion({
@@ -776,6 +825,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     this.clientTs = const Value.absent(),
     this.serverTs = const Value.absent(),
     this.replyToJson = const Value.absent(),
+    this.forwardedFromJson = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -790,6 +840,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     this.clientTs = const Value.absent(),
     this.serverTs = const Value.absent(),
     this.replyToJson = const Value.absent(),
+    this.forwardedFromJson = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : chatId = Value(chatId),
@@ -808,6 +859,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     Expression<int>? clientTs,
     Expression<int>? serverTs,
     Expression<String>? replyToJson,
+    Expression<String>? forwardedFromJson,
     Expression<DateTime>? createdAt,
     Expression<int>? rowid,
   }) {
@@ -822,6 +874,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
       if (clientTs != null) 'client_ts': clientTs,
       if (serverTs != null) 'server_ts': serverTs,
       if (replyToJson != null) 'reply_to_json': replyToJson,
+      if (forwardedFromJson != null) 'forwarded_from_json': forwardedFromJson,
       if (createdAt != null) 'created_at': createdAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -838,6 +891,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     Value<int>? clientTs,
     Value<int>? serverTs,
     Value<String?>? replyToJson,
+    Value<String?>? forwardedFromJson,
     Value<DateTime>? createdAt,
     Value<int>? rowid,
   }) {
@@ -852,6 +906,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
       clientTs: clientTs ?? this.clientTs,
       serverTs: serverTs ?? this.serverTs,
       replyToJson: replyToJson ?? this.replyToJson,
+      forwardedFromJson: forwardedFromJson ?? this.forwardedFromJson,
       createdAt: createdAt ?? this.createdAt,
       rowid: rowid ?? this.rowid,
     );
@@ -890,6 +945,9 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     if (replyToJson.present) {
       map['reply_to_json'] = Variable<String>(replyToJson.value);
     }
+    if (forwardedFromJson.present) {
+      map['forwarded_from_json'] = Variable<String>(forwardedFromJson.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -912,6 +970,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
           ..write('clientTs: $clientTs, ')
           ..write('serverTs: $serverTs, ')
           ..write('replyToJson: $replyToJson, ')
+          ..write('forwardedFromJson: $forwardedFromJson, ')
           ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -977,6 +1036,18 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxData> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _forwardedFromJsonMeta = const VerificationMeta(
+    'forwardedFromJson',
+  );
+  @override
+  late final GeneratedColumn<String> forwardedFromJson =
+      GeneratedColumn<String>(
+        'forwarded_from_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -1008,6 +1079,7 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxData> {
     payload,
     clientTs,
     replyToJson,
+    forwardedFromJson,
     createdAt,
     attempts,
   ];
@@ -1067,6 +1139,15 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxData> {
         ),
       );
     }
+    if (data.containsKey('forwarded_from_json')) {
+      context.handle(
+        _forwardedFromJsonMeta,
+        forwardedFromJson.isAcceptableOrUnknown(
+          data['forwarded_from_json']!,
+          _forwardedFromJsonMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -1108,6 +1189,10 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxData> {
         DriftSqlType.string,
         data['${effectivePrefix}reply_to_json'],
       ),
+      forwardedFromJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}forwarded_from_json'],
+      ),
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -1131,6 +1216,7 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
   final String payload;
   final int clientTs;
   final String? replyToJson;
+  final String? forwardedFromJson;
   final DateTime createdAt;
   final int attempts;
   const OutboxData({
@@ -1139,6 +1225,7 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
     required this.payload,
     required this.clientTs,
     this.replyToJson,
+    this.forwardedFromJson,
     required this.createdAt,
     required this.attempts,
   });
@@ -1151,6 +1238,9 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
     map['client_ts'] = Variable<int>(clientTs);
     if (!nullToAbsent || replyToJson != null) {
       map['reply_to_json'] = Variable<String>(replyToJson);
+    }
+    if (!nullToAbsent || forwardedFromJson != null) {
+      map['forwarded_from_json'] = Variable<String>(forwardedFromJson);
     }
     map['created_at'] = Variable<DateTime>(createdAt);
     map['attempts'] = Variable<int>(attempts);
@@ -1166,6 +1256,9 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
       replyToJson: replyToJson == null && nullToAbsent
           ? const Value.absent()
           : Value(replyToJson),
+      forwardedFromJson: forwardedFromJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(forwardedFromJson),
       createdAt: Value(createdAt),
       attempts: Value(attempts),
     );
@@ -1182,6 +1275,9 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
       payload: serializer.fromJson<String>(json['payload']),
       clientTs: serializer.fromJson<int>(json['clientTs']),
       replyToJson: serializer.fromJson<String?>(json['replyToJson']),
+      forwardedFromJson: serializer.fromJson<String?>(
+        json['forwardedFromJson'],
+      ),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       attempts: serializer.fromJson<int>(json['attempts']),
     );
@@ -1195,6 +1291,7 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
       'payload': serializer.toJson<String>(payload),
       'clientTs': serializer.toJson<int>(clientTs),
       'replyToJson': serializer.toJson<String?>(replyToJson),
+      'forwardedFromJson': serializer.toJson<String?>(forwardedFromJson),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'attempts': serializer.toJson<int>(attempts),
     };
@@ -1206,6 +1303,7 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
     String? payload,
     int? clientTs,
     Value<String?> replyToJson = const Value.absent(),
+    Value<String?> forwardedFromJson = const Value.absent(),
     DateTime? createdAt,
     int? attempts,
   }) => OutboxData(
@@ -1214,6 +1312,9 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
     payload: payload ?? this.payload,
     clientTs: clientTs ?? this.clientTs,
     replyToJson: replyToJson.present ? replyToJson.value : this.replyToJson,
+    forwardedFromJson: forwardedFromJson.present
+        ? forwardedFromJson.value
+        : this.forwardedFromJson,
     createdAt: createdAt ?? this.createdAt,
     attempts: attempts ?? this.attempts,
   );
@@ -1228,6 +1329,9 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
       replyToJson: data.replyToJson.present
           ? data.replyToJson.value
           : this.replyToJson,
+      forwardedFromJson: data.forwardedFromJson.present
+          ? data.forwardedFromJson.value
+          : this.forwardedFromJson,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       attempts: data.attempts.present ? data.attempts.value : this.attempts,
     );
@@ -1241,6 +1345,7 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
           ..write('payload: $payload, ')
           ..write('clientTs: $clientTs, ')
           ..write('replyToJson: $replyToJson, ')
+          ..write('forwardedFromJson: $forwardedFromJson, ')
           ..write('createdAt: $createdAt, ')
           ..write('attempts: $attempts')
           ..write(')'))
@@ -1254,6 +1359,7 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
     payload,
     clientTs,
     replyToJson,
+    forwardedFromJson,
     createdAt,
     attempts,
   );
@@ -1266,6 +1372,7 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
           other.payload == this.payload &&
           other.clientTs == this.clientTs &&
           other.replyToJson == this.replyToJson &&
+          other.forwardedFromJson == this.forwardedFromJson &&
           other.createdAt == this.createdAt &&
           other.attempts == this.attempts);
 }
@@ -1276,6 +1383,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
   final Value<String> payload;
   final Value<int> clientTs;
   final Value<String?> replyToJson;
+  final Value<String?> forwardedFromJson;
   final Value<DateTime> createdAt;
   final Value<int> attempts;
   final Value<int> rowid;
@@ -1285,6 +1393,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
     this.payload = const Value.absent(),
     this.clientTs = const Value.absent(),
     this.replyToJson = const Value.absent(),
+    this.forwardedFromJson = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.attempts = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -1295,6 +1404,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
     required String payload,
     required int clientTs,
     this.replyToJson = const Value.absent(),
+    this.forwardedFromJson = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.attempts = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -1308,6 +1418,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
     Expression<String>? payload,
     Expression<int>? clientTs,
     Expression<String>? replyToJson,
+    Expression<String>? forwardedFromJson,
     Expression<DateTime>? createdAt,
     Expression<int>? attempts,
     Expression<int>? rowid,
@@ -1318,6 +1429,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
       if (payload != null) 'payload': payload,
       if (clientTs != null) 'client_ts': clientTs,
       if (replyToJson != null) 'reply_to_json': replyToJson,
+      if (forwardedFromJson != null) 'forwarded_from_json': forwardedFromJson,
       if (createdAt != null) 'created_at': createdAt,
       if (attempts != null) 'attempts': attempts,
       if (rowid != null) 'rowid': rowid,
@@ -1330,6 +1442,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
     Value<String>? payload,
     Value<int>? clientTs,
     Value<String?>? replyToJson,
+    Value<String?>? forwardedFromJson,
     Value<DateTime>? createdAt,
     Value<int>? attempts,
     Value<int>? rowid,
@@ -1340,6 +1453,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
       payload: payload ?? this.payload,
       clientTs: clientTs ?? this.clientTs,
       replyToJson: replyToJson ?? this.replyToJson,
+      forwardedFromJson: forwardedFromJson ?? this.forwardedFromJson,
       createdAt: createdAt ?? this.createdAt,
       attempts: attempts ?? this.attempts,
       rowid: rowid ?? this.rowid,
@@ -1364,6 +1478,9 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
     if (replyToJson.present) {
       map['reply_to_json'] = Variable<String>(replyToJson.value);
     }
+    if (forwardedFromJson.present) {
+      map['forwarded_from_json'] = Variable<String>(forwardedFromJson.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -1384,6 +1501,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
           ..write('payload: $payload, ')
           ..write('clientTs: $clientTs, ')
           ..write('replyToJson: $replyToJson, ')
+          ..write('forwardedFromJson: $forwardedFromJson, ')
           ..write('createdAt: $createdAt, ')
           ..write('attempts: $attempts, ')
           ..write('rowid: $rowid')
@@ -1893,6 +2011,7 @@ typedef $$MessagesTableCreateCompanionBuilder =
       Value<int> clientTs,
       Value<int> serverTs,
       Value<String?> replyToJson,
+      Value<String?> forwardedFromJson,
       Value<DateTime> createdAt,
       Value<int> rowid,
     });
@@ -1908,6 +2027,7 @@ typedef $$MessagesTableUpdateCompanionBuilder =
       Value<int> clientTs,
       Value<int> serverTs,
       Value<String?> replyToJson,
+      Value<String?> forwardedFromJson,
       Value<DateTime> createdAt,
       Value<int> rowid,
     });
@@ -1968,6 +2088,11 @@ class $$MessagesTableFilterComposer
 
   ColumnFilters<String> get replyToJson => $composableBuilder(
     column: $table.replyToJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get forwardedFromJson => $composableBuilder(
+    column: $table.forwardedFromJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2036,6 +2161,11 @@ class $$MessagesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get forwardedFromJson => $composableBuilder(
+    column: $table.forwardedFromJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -2085,6 +2215,11 @@ class $$MessagesTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get forwardedFromJson => $composableBuilder(
+    column: $table.forwardedFromJson,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 }
@@ -2127,6 +2262,7 @@ class $$MessagesTableTableManager
                 Value<int> clientTs = const Value.absent(),
                 Value<int> serverTs = const Value.absent(),
                 Value<String?> replyToJson = const Value.absent(),
+                Value<String?> forwardedFromJson = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion(
@@ -2140,6 +2276,7 @@ class $$MessagesTableTableManager
                 clientTs: clientTs,
                 serverTs: serverTs,
                 replyToJson: replyToJson,
+                forwardedFromJson: forwardedFromJson,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -2155,6 +2292,7 @@ class $$MessagesTableTableManager
                 Value<int> clientTs = const Value.absent(),
                 Value<int> serverTs = const Value.absent(),
                 Value<String?> replyToJson = const Value.absent(),
+                Value<String?> forwardedFromJson = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion.insert(
@@ -2168,6 +2306,7 @@ class $$MessagesTableTableManager
                 clientTs: clientTs,
                 serverTs: serverTs,
                 replyToJson: replyToJson,
+                forwardedFromJson: forwardedFromJson,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -2209,6 +2348,7 @@ typedef $$OutboxTableCreateCompanionBuilder =
       required String payload,
       required int clientTs,
       Value<String?> replyToJson,
+      Value<String?> forwardedFromJson,
       Value<DateTime> createdAt,
       Value<int> attempts,
       Value<int> rowid,
@@ -2220,6 +2360,7 @@ typedef $$OutboxTableUpdateCompanionBuilder =
       Value<String> payload,
       Value<int> clientTs,
       Value<String?> replyToJson,
+      Value<String?> forwardedFromJson,
       Value<DateTime> createdAt,
       Value<int> attempts,
       Value<int> rowid,
@@ -2256,6 +2397,11 @@ class $$OutboxTableFilterComposer
 
   ColumnFilters<String> get replyToJson => $composableBuilder(
     column: $table.replyToJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get forwardedFromJson => $composableBuilder(
+    column: $table.forwardedFromJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2304,6 +2450,11 @@ class $$OutboxTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get forwardedFromJson => $composableBuilder(
+    column: $table.forwardedFromJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -2340,6 +2491,11 @@ class $$OutboxTableAnnotationComposer
 
   GeneratedColumn<String> get replyToJson => $composableBuilder(
     column: $table.replyToJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get forwardedFromJson => $composableBuilder(
+    column: $table.forwardedFromJson,
     builder: (column) => column,
   );
 
@@ -2383,6 +2539,7 @@ class $$OutboxTableTableManager
                 Value<String> payload = const Value.absent(),
                 Value<int> clientTs = const Value.absent(),
                 Value<String?> replyToJson = const Value.absent(),
+                Value<String?> forwardedFromJson = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> attempts = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -2392,6 +2549,7 @@ class $$OutboxTableTableManager
                 payload: payload,
                 clientTs: clientTs,
                 replyToJson: replyToJson,
+                forwardedFromJson: forwardedFromJson,
                 createdAt: createdAt,
                 attempts: attempts,
                 rowid: rowid,
@@ -2403,6 +2561,7 @@ class $$OutboxTableTableManager
                 required String payload,
                 required int clientTs,
                 Value<String?> replyToJson = const Value.absent(),
+                Value<String?> forwardedFromJson = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> attempts = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -2412,6 +2571,7 @@ class $$OutboxTableTableManager
                 payload: payload,
                 clientTs: clientTs,
                 replyToJson: replyToJson,
+                forwardedFromJson: forwardedFromJson,
                 createdAt: createdAt,
                 attempts: attempts,
                 rowid: rowid,
