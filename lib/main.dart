@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'providers/auth_provider.dart';
+import 'providers/font_scale_provider.dart';
 import 'providers/theme_provider.dart';
 import 'screens/chat_list_screen.dart';
 import 'screens/login_screen.dart';
@@ -29,6 +30,7 @@ class MessengerApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authProvider);
     final themeMode = ref.watch(themeProvider);
+    final fontScale = ref.watch(fontScaleProvider);
     final clientId = switch (auth.value) {
       AuthAuthenticated(:final clientId) => clientId,
       _ => null,
@@ -47,7 +49,15 @@ class MessengerApp extends ConsumerWidget {
       themeMode: themeMode,
       theme: _lightTheme(),
       darkTheme: _darkTheme(),
-      home: const _ScaledTheme(child: _Root()),
+      builder: (context, child) {
+        return MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(fontScale.factor),
+          ),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
+      home: const _Root(),
     );
   }
 
@@ -64,24 +74,6 @@ class MessengerApp extends ConsumerWidget {
         surface: Color(0xFF282E33),
         primary: Color(0xFF40E6C5),
       ),
-    );
-  }
-}
-
-/// Применяет удвоение шрифтов внутри MaterialApp, где textTheme уже
-/// имеет конкретные fontSize (иначе apply падает на null).
-class _ScaledTheme extends StatelessWidget {
-  const _ScaledTheme({required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Theme(
-      data: theme.copyWith(
-        textTheme: theme.textTheme.apply(fontSizeFactor: 2.0),
-      ),
-      child: child,
     );
   }
 }

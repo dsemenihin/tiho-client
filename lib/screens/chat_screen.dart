@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,6 +17,7 @@ import '../providers/data_providers.dart';
 import '../providers/messages_provider.dart';
 import '../providers/outbox_provider.dart';
 import '../providers/presence_provider.dart';
+import '../providers/reactions_provider.dart';
 import 'chat_list_screen.dart' show OnlineDot, chatsProvider;
 
 const _darkBg = Color(0xFF18191D);
@@ -24,6 +26,8 @@ const _darkMsgBg = Color(0xFF2A2F33);
 const _darkMsgText = Color(0xFFF5F5F5);
 const _darkTime = Color(0xFF737F87);
 const _darkCheck = Color(0xFF40E6C5);
+const _darkReactionOwn = Color(0xFF50D4C3);
+const _darkReactionOther = Color(0xFF254949);
 
 final _urlRegex = RegExp(r'https?://[^\s]+');
 
@@ -359,6 +363,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ],
           ),
         ),
+        const PopupMenuItem<String>(
+          value: 'reaction',
+          child: Row(
+            children: [
+              Icon(Icons.emoji_emotions_outlined),
+              SizedBox(width: 8),
+              Text('Реакция', style: TextStyle(fontSize: 20)),
+            ],
+          ),
+        ),
       ],
     );
     if (!mounted) return;
@@ -369,6 +383,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       await Clipboard.setData(ClipboardData(text: m.payload));
     } else if (result == 'forward') {
       await _showForwardSheet(m);
+    } else if (result == 'reaction') {
+      await _showReactionSheet(m);
     }
   }
 
@@ -418,6 +434,110 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             'seq': m.seq,
           },
         );
+  }
+
+  Future<void> _showReactionSheet(Message m) async {
+    final recent = ref.read(recentReactionsProvider);
+    final myId = _myId();
+    final reactions = ref.read(reactionsProvider(widget.chatId)).value ??
+        const <Reaction>[];
+    String? current;
+    for (final r in reactions) {
+      if (r.seq == m.seq && r.userId == myId) {
+        current = r.emoji;
+      }
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheet) {
+            return Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final e in recent)
+                        _reactionButton(
+                          e,
+                          selected: e == current,
+                          onTap: () {
+                            _toggleReaction(m, e, current);
+                            Navigator.pop(ctx);
+                          },
+                        ),
+                      IconButton(
+                        icon: const Icon(Icons.add_reaction_outlined),
+                        onPressed: () => setSheet(() {}),
+                        tooltip: 'Ещё',
+                      ),
+                    ],
+                  ),
+                  SizedBox(
+                    height: 320,
+                    child: EmojiPicker(
+                      onEmojiSelected: (category, emoji) {
+                        _toggleReaction(m, emoji.emoji, current);
+                        Navigator.pop(ctx);
+                      },
+                      config: const Config(
+                        height: 256,
+                        checkPlatformCompatibility: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _reactionButton(String emoji,
+      {required bool selected, required VoidCallback onTap}) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? Colors.blue.withValues(alpha: 0.2) : null,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: selected ? Colors.blue : Colors.grey.withValues(alpha: 0.3),
+          ),
+        ),
+        child: Text(emoji, style: const TextStyle(fontSize: 24)),
+      ),
+    );
+  }
+
+  Future<void> _toggleReaction(Message m, String emoji, String? current) async {
+    final ws = ref.read(wsClientProvider);
+    final myId = _myId();
+    final db = ref.read(databaseProvider);
+    if (myId.isEmpty) return;
+
+    final newEmoji = current == emoji ? null : emoji;
+
+    ws.sendReaction(chatId: widget.chatId, seq: m.seq, emoji: newEmoji);
+    if (db != null) {
+      await db.upsertReaction(
+        chatId: widget.chatId,
+        seq: m.seq,
+        userId: myId,
+        emoji: newEmoji ?? '',
+      );
+    }
+    if (newEmoji != null) {
+      await ref.read(recentReactionsProvider.notifier).push(newEmoji);
+    }
   }
 
   Map<String, dynamic>? _parseReply(Message m) {
@@ -504,10 +624,60 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  Widget _reactionsRow(List<Reaction> list, bool isDark) {
+    if (list.isEmpty) return const SizedBox.shrink();
+    final counts = <String, int>{};
+    for (final r in list) {
+      counts[r.emoji] = (counts[r.emoji] ?? 0) + 1;
+    }
+    final myId = _myId();
+    final myEmoji = list
+        .where((r) => r.userId == myId)
+        .map((r) => r.emoji)
+        .firstOrNull;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(
+        spacing: 4,
+        children: [
+          for (final e in counts.entries)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? (e.key == myEmoji
+                        ? _darkReactionOwn
+                        : _darkReactionOther)
+                    : (e.key == myEmoji
+                        ? Colors.blue.withValues(alpha: 0.2)
+                        : Colors.black12),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: e.key == myEmoji
+                      ? Colors.blue
+                      : Colors.grey.withValues(alpha: 0.3),
+                ),
+              ),
+              child: Text(
+                '${e.key} ${e.value}',
+                style: TextStyle(
+                  fontSize: 14,
+                  color: isDark ? _darkMsgText : null,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final messagesAsync = ref.watch(messagesProvider(widget.chatId));
+    final reactionsAsync = ref.watch(reactionsProvider(widget.chatId));
+    final reactions = reactionsAsync.value ?? const <Reaction>[];
 
     messagesAsync.whenData((list) {
       if (list.length > _messages.length) {
@@ -519,6 +689,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         _messages = list;
       }
     });
+
+    final reactionsBySeq = <int, List<Reaction>>{};
+    for (final r in reactions) {
+      reactionsBySeq.putIfAbsent(r.seq, () => []).add(r);
+    }
 
     final myId = _myId();
     final opponentId = widget.opponentId;
@@ -571,6 +746,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     final time = _formatTime(m.clientTs);
                     final reply = _parseReply(m);
                     final forwarded = _parseForwarded(m);
+                    final msgReactions = reactionsBySeq[m.seq] ?? const [];
 
                     final content = Column(
                       crossAxisAlignment: isMine
@@ -582,6 +758,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         if (reply != null)
                           _replyBlock(reply, isDark, _scrollToSeq),
                         _buildMessageText(m.payload, isDark),
+                        if (msgReactions.isNotEmpty)
+                          _reactionsRow(msgReactions, isDark),
                         const SizedBox(height: 4),
                         Row(
                           mainAxisSize: MainAxisSize.min,

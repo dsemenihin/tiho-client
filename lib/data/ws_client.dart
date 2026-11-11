@@ -149,6 +149,19 @@ class WsClient {
     });
   }
 
+  bool sendReaction({
+    required String chatId,
+    required int seq,
+    required String? emoji,
+  }) {
+    return send({
+      'type': 'reaction',
+      'chat_id': chatId,
+      'seq': seq,
+      'emoji': emoji,
+    });
+  }
+
   Future<void> _closeChannel() async {
     await _sub?.cancel();
     _sub = null;

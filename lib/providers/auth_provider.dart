@@ -139,6 +139,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       case 'msg_result':
         await _handleMsgResult(frame);
         break;
+      case 'reaction':
+        await _handleReaction(frame);
+        break;
       default:
         break;
     }
@@ -248,6 +251,23 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       readTs: Value(readTs),
     ));
     await db.markOwnMessagesRead(chatId, upTo);
+  }
+
+  Future<void> _handleReaction(Map<String, dynamic> frame) async {
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    final chatId = frame['chat_id'] as String;
+    final seq = frame['seq'] as int;
+    final from = frame['from'] as String;
+    final emojiRaw = frame['emoji'];
+    final emoji = emojiRaw is String ? emojiRaw : '';
+
+    await db.upsertReaction(
+      chatId: chatId,
+      seq: seq,
+      userId: from,
+      emoji: emoji,
+    );
   }
 
   Future<void> _handleMsgResult(Map<String, dynamic> frame) async {

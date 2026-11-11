@@ -58,14 +58,25 @@ class ReadHwm extends Table {
   Set<Column> get primaryKey => {chatId, reader};
 }
 
-@DriftDatabase(tables: [Chats, Messages, Outbox, ReadHwm])
+class Reactions extends Table {
+  TextColumn get chatId => text()();
+  IntColumn get seq => integer()();
+  TextColumn get userId => text()();
+  TextColumn get emoji => text()();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  Set<Column> get primaryKey => {chatId, seq, userId};
+}
+
+@DriftDatabase(tables: [Chats, Messages, Outbox, ReadHwm, Reactions])
 class AppDatabase extends _$AppDatabase {
   AppDatabase(this.clientId) : super(_openConnection(clientId));
 
   final String clientId;
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   // Для MVP: при смене схемы — пересоздать таблицы (данные теряются,
   // приложение не падает). destructiveFallback — стандартный путь Drift.
@@ -157,6 +168,7 @@ class AppDatabase extends _$AppDatabase {
   Future<void> clearChatMessages(String chatId) async {
     await (delete(messages)..where((t) => t.chatId.equals(chatId))).go();
     await (delete(outbox)..where((t) => t.chatId.equals(chatId))).go();
+    await (delete(reactions)..where((t) => t.chatId.equals(chatId))).go();
   }
 
   // ---------- Outbox ----------
@@ -186,6 +198,38 @@ class AppDatabase extends _$AppDatabase {
 
   Stream<List<ReadHwmData>> watchReadHwm(String chatId) {
     return (select(readHwm)..where((t) => t.chatId.equals(chatId))).watch();
+  }
+
+  // ---------- Reactions ----------
+
+  /// Upsert: одна реакция на пользователя на сообщение.
+  /// emoji == '' — убрать.
+  Future<void> upsertReaction({
+    required String chatId,
+    required int seq,
+    required String userId,
+    required String emoji,
+  }) async {
+    if (emoji.isEmpty) {
+      await (delete(reactions)
+            ..where((t) =>
+                t.chatId.equals(chatId) &
+                t.seq.equals(seq) &
+                t.userId.equals(userId)))
+          .go();
+      return;
+    }
+    await into(reactions).insertOnConflictUpdate(ReactionsCompanion.insert(
+      chatId: chatId,
+      seq: seq,
+      userId: userId,
+      emoji: emoji,
+      updatedAt: Value(DateTime.now()),
+    ));
+  }
+
+  Stream<List<Reaction>> watchReactions(String chatId) {
+    return (select(reactions)..where((t) => t.chatId.equals(chatId))).watch();
   }
 }
 
