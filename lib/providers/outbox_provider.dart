@@ -17,6 +17,8 @@ class OutboxNotifier extends Notifier<void> {
     required String payload,
     Map<String, dynamic>? replyTo,
     Map<String, dynamic>? forwardedFrom,
+    Map<String, dynamic>? media,
+    String? mediaLocalPath,
   }) async {
     final db = ref.read(databaseProvider);
     if (db == null) return;
@@ -27,6 +29,7 @@ class OutboxNotifier extends Notifier<void> {
     final replyToJson = replyTo != null ? jsonEncode(replyTo) : null;
     final forwardedJson =
         forwardedFrom != null ? jsonEncode(forwardedFrom) : null;
+    final mediaJson = media != null ? jsonEncode(media) : null;
 
     final tempSeq = -DateTime.now().microsecondsSinceEpoch;
 
@@ -41,6 +44,9 @@ class OutboxNotifier extends Notifier<void> {
           clientTs: Value(clientTs),
           replyToJson: Value(replyToJson),
           forwardedFromJson: Value(forwardedJson),
+          mediaJson: Value(mediaJson),
+          mediaLocalPath: Value(mediaLocalPath),
+          mediaStatus: Value(media != null ? 'downloaded' : 'none'),
         ));
 
     await db.enqueueOutbox(OutboxCompanion.insert(
@@ -50,6 +56,8 @@ class OutboxNotifier extends Notifier<void> {
       clientTs: clientTs,
       replyToJson: Value(replyToJson),
       forwardedFromJson: Value(forwardedJson),
+      mediaJson: Value(mediaJson),
+      mediaLocalPath: Value(mediaLocalPath),
     ));
 
     final ok = ws.sendMsg(
@@ -58,6 +66,7 @@ class OutboxNotifier extends Notifier<void> {
       payload: payload,
       replyTo: replyTo,
       forwardedFrom: forwardedFrom,
+      media: media,
     );
     if (!ok) {
       await db.updateMessageStatusByClientMsgId(clientMsgId, 'queued');
@@ -85,12 +94,19 @@ class OutboxNotifier extends Notifier<void> {
               jsonDecode(row.forwardedFromJson!) as Map<String, dynamic>;
         } catch (_) {}
       }
+      Map<String, dynamic>? media;
+      if (row.mediaJson != null) {
+        try {
+          media = jsonDecode(row.mediaJson!) as Map<String, dynamic>;
+        } catch (_) {}
+      }
       final ok = ws.sendMsg(
         chatId: row.chatId,
         clientMsgId: row.clientMsgId,
         payload: row.payload,
         replyTo: replyTo,
         forwardedFrom: forwardedFrom,
+        media: media,
       );
       if (!ok) break;
       await db.incrementAttempts(row.clientMsgId);

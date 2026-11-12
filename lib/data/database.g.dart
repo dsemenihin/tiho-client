@@ -389,6 +389,40 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
         type: DriftSqlType.string,
         requiredDuringInsert: false,
       );
+  static const VerificationMeta _mediaJsonMeta = const VerificationMeta(
+    'mediaJson',
+  );
+  @override
+  late final GeneratedColumn<String> mediaJson = GeneratedColumn<String>(
+    'media_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _mediaLocalPathMeta = const VerificationMeta(
+    'mediaLocalPath',
+  );
+  @override
+  late final GeneratedColumn<String> mediaLocalPath = GeneratedColumn<String>(
+    'media_local_path',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _mediaStatusMeta = const VerificationMeta(
+    'mediaStatus',
+  );
+  @override
+  late final GeneratedColumn<String> mediaStatus = GeneratedColumn<String>(
+    'media_status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('none'),
+  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -414,6 +448,9 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
     serverTs,
     replyToJson,
     forwardedFromJson,
+    mediaJson,
+    mediaLocalPath,
+    mediaStatus,
     createdAt,
   ];
   @override
@@ -513,6 +550,30 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
         ),
       );
     }
+    if (data.containsKey('media_json')) {
+      context.handle(
+        _mediaJsonMeta,
+        mediaJson.isAcceptableOrUnknown(data['media_json']!, _mediaJsonMeta),
+      );
+    }
+    if (data.containsKey('media_local_path')) {
+      context.handle(
+        _mediaLocalPathMeta,
+        mediaLocalPath.isAcceptableOrUnknown(
+          data['media_local_path']!,
+          _mediaLocalPathMeta,
+        ),
+      );
+    }
+    if (data.containsKey('media_status')) {
+      context.handle(
+        _mediaStatusMeta,
+        mediaStatus.isAcceptableOrUnknown(
+          data['media_status']!,
+          _mediaStatusMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -572,6 +633,18 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
         DriftSqlType.string,
         data['${effectivePrefix}forwarded_from_json'],
       ),
+      mediaJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}media_json'],
+      ),
+      mediaLocalPath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}media_local_path'],
+      ),
+      mediaStatus: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}media_status'],
+      )!,
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -597,6 +670,9 @@ class Message extends DataClass implements Insertable<Message> {
   final int serverTs;
   final String? replyToJson;
   final String? forwardedFromJson;
+  final String? mediaJson;
+  final String? mediaLocalPath;
+  final String mediaStatus;
   final DateTime createdAt;
   const Message({
     required this.chatId,
@@ -610,6 +686,9 @@ class Message extends DataClass implements Insertable<Message> {
     required this.serverTs,
     this.replyToJson,
     this.forwardedFromJson,
+    this.mediaJson,
+    this.mediaLocalPath,
+    required this.mediaStatus,
     required this.createdAt,
   });
   @override
@@ -630,6 +709,13 @@ class Message extends DataClass implements Insertable<Message> {
     if (!nullToAbsent || forwardedFromJson != null) {
       map['forwarded_from_json'] = Variable<String>(forwardedFromJson);
     }
+    if (!nullToAbsent || mediaJson != null) {
+      map['media_json'] = Variable<String>(mediaJson);
+    }
+    if (!nullToAbsent || mediaLocalPath != null) {
+      map['media_local_path'] = Variable<String>(mediaLocalPath);
+    }
+    map['media_status'] = Variable<String>(mediaStatus);
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
   }
@@ -651,6 +737,13 @@ class Message extends DataClass implements Insertable<Message> {
       forwardedFromJson: forwardedFromJson == null && nullToAbsent
           ? const Value.absent()
           : Value(forwardedFromJson),
+      mediaJson: mediaJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(mediaJson),
+      mediaLocalPath: mediaLocalPath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(mediaLocalPath),
+      mediaStatus: Value(mediaStatus),
       createdAt: Value(createdAt),
     );
   }
@@ -674,6 +767,9 @@ class Message extends DataClass implements Insertable<Message> {
       forwardedFromJson: serializer.fromJson<String?>(
         json['forwardedFromJson'],
       ),
+      mediaJson: serializer.fromJson<String?>(json['mediaJson']),
+      mediaLocalPath: serializer.fromJson<String?>(json['mediaLocalPath']),
+      mediaStatus: serializer.fromJson<String>(json['mediaStatus']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
   }
@@ -692,6 +788,9 @@ class Message extends DataClass implements Insertable<Message> {
       'serverTs': serializer.toJson<int>(serverTs),
       'replyToJson': serializer.toJson<String?>(replyToJson),
       'forwardedFromJson': serializer.toJson<String?>(forwardedFromJson),
+      'mediaJson': serializer.toJson<String?>(mediaJson),
+      'mediaLocalPath': serializer.toJson<String?>(mediaLocalPath),
+      'mediaStatus': serializer.toJson<String>(mediaStatus),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
   }
@@ -708,6 +807,9 @@ class Message extends DataClass implements Insertable<Message> {
     int? serverTs,
     Value<String?> replyToJson = const Value.absent(),
     Value<String?> forwardedFromJson = const Value.absent(),
+    Value<String?> mediaJson = const Value.absent(),
+    Value<String?> mediaLocalPath = const Value.absent(),
+    String? mediaStatus,
     DateTime? createdAt,
   }) => Message(
     chatId: chatId ?? this.chatId,
@@ -723,6 +825,11 @@ class Message extends DataClass implements Insertable<Message> {
     forwardedFromJson: forwardedFromJson.present
         ? forwardedFromJson.value
         : this.forwardedFromJson,
+    mediaJson: mediaJson.present ? mediaJson.value : this.mediaJson,
+    mediaLocalPath: mediaLocalPath.present
+        ? mediaLocalPath.value
+        : this.mediaLocalPath,
+    mediaStatus: mediaStatus ?? this.mediaStatus,
     createdAt: createdAt ?? this.createdAt,
   );
   Message copyWithCompanion(MessagesCompanion data) {
@@ -744,6 +851,13 @@ class Message extends DataClass implements Insertable<Message> {
       forwardedFromJson: data.forwardedFromJson.present
           ? data.forwardedFromJson.value
           : this.forwardedFromJson,
+      mediaJson: data.mediaJson.present ? data.mediaJson.value : this.mediaJson,
+      mediaLocalPath: data.mediaLocalPath.present
+          ? data.mediaLocalPath.value
+          : this.mediaLocalPath,
+      mediaStatus: data.mediaStatus.present
+          ? data.mediaStatus.value
+          : this.mediaStatus,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
   }
@@ -762,6 +876,9 @@ class Message extends DataClass implements Insertable<Message> {
           ..write('serverTs: $serverTs, ')
           ..write('replyToJson: $replyToJson, ')
           ..write('forwardedFromJson: $forwardedFromJson, ')
+          ..write('mediaJson: $mediaJson, ')
+          ..write('mediaLocalPath: $mediaLocalPath, ')
+          ..write('mediaStatus: $mediaStatus, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
@@ -780,6 +897,9 @@ class Message extends DataClass implements Insertable<Message> {
     serverTs,
     replyToJson,
     forwardedFromJson,
+    mediaJson,
+    mediaLocalPath,
+    mediaStatus,
     createdAt,
   );
   @override
@@ -797,6 +917,9 @@ class Message extends DataClass implements Insertable<Message> {
           other.serverTs == this.serverTs &&
           other.replyToJson == this.replyToJson &&
           other.forwardedFromJson == this.forwardedFromJson &&
+          other.mediaJson == this.mediaJson &&
+          other.mediaLocalPath == this.mediaLocalPath &&
+          other.mediaStatus == this.mediaStatus &&
           other.createdAt == this.createdAt);
 }
 
@@ -812,6 +935,9 @@ class MessagesCompanion extends UpdateCompanion<Message> {
   final Value<int> serverTs;
   final Value<String?> replyToJson;
   final Value<String?> forwardedFromJson;
+  final Value<String?> mediaJson;
+  final Value<String?> mediaLocalPath;
+  final Value<String> mediaStatus;
   final Value<DateTime> createdAt;
   final Value<int> rowid;
   const MessagesCompanion({
@@ -826,6 +952,9 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     this.serverTs = const Value.absent(),
     this.replyToJson = const Value.absent(),
     this.forwardedFromJson = const Value.absent(),
+    this.mediaJson = const Value.absent(),
+    this.mediaLocalPath = const Value.absent(),
+    this.mediaStatus = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -841,6 +970,9 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     this.serverTs = const Value.absent(),
     this.replyToJson = const Value.absent(),
     this.forwardedFromJson = const Value.absent(),
+    this.mediaJson = const Value.absent(),
+    this.mediaLocalPath = const Value.absent(),
+    this.mediaStatus = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : chatId = Value(chatId),
@@ -860,6 +992,9 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     Expression<int>? serverTs,
     Expression<String>? replyToJson,
     Expression<String>? forwardedFromJson,
+    Expression<String>? mediaJson,
+    Expression<String>? mediaLocalPath,
+    Expression<String>? mediaStatus,
     Expression<DateTime>? createdAt,
     Expression<int>? rowid,
   }) {
@@ -875,6 +1010,9 @@ class MessagesCompanion extends UpdateCompanion<Message> {
       if (serverTs != null) 'server_ts': serverTs,
       if (replyToJson != null) 'reply_to_json': replyToJson,
       if (forwardedFromJson != null) 'forwarded_from_json': forwardedFromJson,
+      if (mediaJson != null) 'media_json': mediaJson,
+      if (mediaLocalPath != null) 'media_local_path': mediaLocalPath,
+      if (mediaStatus != null) 'media_status': mediaStatus,
       if (createdAt != null) 'created_at': createdAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -892,6 +1030,9 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     Value<int>? serverTs,
     Value<String?>? replyToJson,
     Value<String?>? forwardedFromJson,
+    Value<String?>? mediaJson,
+    Value<String?>? mediaLocalPath,
+    Value<String>? mediaStatus,
     Value<DateTime>? createdAt,
     Value<int>? rowid,
   }) {
@@ -907,6 +1048,9 @@ class MessagesCompanion extends UpdateCompanion<Message> {
       serverTs: serverTs ?? this.serverTs,
       replyToJson: replyToJson ?? this.replyToJson,
       forwardedFromJson: forwardedFromJson ?? this.forwardedFromJson,
+      mediaJson: mediaJson ?? this.mediaJson,
+      mediaLocalPath: mediaLocalPath ?? this.mediaLocalPath,
+      mediaStatus: mediaStatus ?? this.mediaStatus,
       createdAt: createdAt ?? this.createdAt,
       rowid: rowid ?? this.rowid,
     );
@@ -948,6 +1092,15 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     if (forwardedFromJson.present) {
       map['forwarded_from_json'] = Variable<String>(forwardedFromJson.value);
     }
+    if (mediaJson.present) {
+      map['media_json'] = Variable<String>(mediaJson.value);
+    }
+    if (mediaLocalPath.present) {
+      map['media_local_path'] = Variable<String>(mediaLocalPath.value);
+    }
+    if (mediaStatus.present) {
+      map['media_status'] = Variable<String>(mediaStatus.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -971,6 +1124,9 @@ class MessagesCompanion extends UpdateCompanion<Message> {
           ..write('serverTs: $serverTs, ')
           ..write('replyToJson: $replyToJson, ')
           ..write('forwardedFromJson: $forwardedFromJson, ')
+          ..write('mediaJson: $mediaJson, ')
+          ..write('mediaLocalPath: $mediaLocalPath, ')
+          ..write('mediaStatus: $mediaStatus, ')
           ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -1048,6 +1204,28 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxData> {
         type: DriftSqlType.string,
         requiredDuringInsert: false,
       );
+  static const VerificationMeta _mediaJsonMeta = const VerificationMeta(
+    'mediaJson',
+  );
+  @override
+  late final GeneratedColumn<String> mediaJson = GeneratedColumn<String>(
+    'media_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _mediaLocalPathMeta = const VerificationMeta(
+    'mediaLocalPath',
+  );
+  @override
+  late final GeneratedColumn<String> mediaLocalPath = GeneratedColumn<String>(
+    'media_local_path',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -1080,6 +1258,8 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxData> {
     clientTs,
     replyToJson,
     forwardedFromJson,
+    mediaJson,
+    mediaLocalPath,
     createdAt,
     attempts,
   ];
@@ -1148,6 +1328,21 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxData> {
         ),
       );
     }
+    if (data.containsKey('media_json')) {
+      context.handle(
+        _mediaJsonMeta,
+        mediaJson.isAcceptableOrUnknown(data['media_json']!, _mediaJsonMeta),
+      );
+    }
+    if (data.containsKey('media_local_path')) {
+      context.handle(
+        _mediaLocalPathMeta,
+        mediaLocalPath.isAcceptableOrUnknown(
+          data['media_local_path']!,
+          _mediaLocalPathMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -1193,6 +1388,14 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxData> {
         DriftSqlType.string,
         data['${effectivePrefix}forwarded_from_json'],
       ),
+      mediaJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}media_json'],
+      ),
+      mediaLocalPath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}media_local_path'],
+      ),
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -1217,6 +1420,8 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
   final int clientTs;
   final String? replyToJson;
   final String? forwardedFromJson;
+  final String? mediaJson;
+  final String? mediaLocalPath;
   final DateTime createdAt;
   final int attempts;
   const OutboxData({
@@ -1226,6 +1431,8 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
     required this.clientTs,
     this.replyToJson,
     this.forwardedFromJson,
+    this.mediaJson,
+    this.mediaLocalPath,
     required this.createdAt,
     required this.attempts,
   });
@@ -1241,6 +1448,12 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
     }
     if (!nullToAbsent || forwardedFromJson != null) {
       map['forwarded_from_json'] = Variable<String>(forwardedFromJson);
+    }
+    if (!nullToAbsent || mediaJson != null) {
+      map['media_json'] = Variable<String>(mediaJson);
+    }
+    if (!nullToAbsent || mediaLocalPath != null) {
+      map['media_local_path'] = Variable<String>(mediaLocalPath);
     }
     map['created_at'] = Variable<DateTime>(createdAt);
     map['attempts'] = Variable<int>(attempts);
@@ -1259,6 +1472,12 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
       forwardedFromJson: forwardedFromJson == null && nullToAbsent
           ? const Value.absent()
           : Value(forwardedFromJson),
+      mediaJson: mediaJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(mediaJson),
+      mediaLocalPath: mediaLocalPath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(mediaLocalPath),
       createdAt: Value(createdAt),
       attempts: Value(attempts),
     );
@@ -1278,6 +1497,8 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
       forwardedFromJson: serializer.fromJson<String?>(
         json['forwardedFromJson'],
       ),
+      mediaJson: serializer.fromJson<String?>(json['mediaJson']),
+      mediaLocalPath: serializer.fromJson<String?>(json['mediaLocalPath']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       attempts: serializer.fromJson<int>(json['attempts']),
     );
@@ -1292,6 +1513,8 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
       'clientTs': serializer.toJson<int>(clientTs),
       'replyToJson': serializer.toJson<String?>(replyToJson),
       'forwardedFromJson': serializer.toJson<String?>(forwardedFromJson),
+      'mediaJson': serializer.toJson<String?>(mediaJson),
+      'mediaLocalPath': serializer.toJson<String?>(mediaLocalPath),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'attempts': serializer.toJson<int>(attempts),
     };
@@ -1304,6 +1527,8 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
     int? clientTs,
     Value<String?> replyToJson = const Value.absent(),
     Value<String?> forwardedFromJson = const Value.absent(),
+    Value<String?> mediaJson = const Value.absent(),
+    Value<String?> mediaLocalPath = const Value.absent(),
     DateTime? createdAt,
     int? attempts,
   }) => OutboxData(
@@ -1315,6 +1540,10 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
     forwardedFromJson: forwardedFromJson.present
         ? forwardedFromJson.value
         : this.forwardedFromJson,
+    mediaJson: mediaJson.present ? mediaJson.value : this.mediaJson,
+    mediaLocalPath: mediaLocalPath.present
+        ? mediaLocalPath.value
+        : this.mediaLocalPath,
     createdAt: createdAt ?? this.createdAt,
     attempts: attempts ?? this.attempts,
   );
@@ -1332,6 +1561,10 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
       forwardedFromJson: data.forwardedFromJson.present
           ? data.forwardedFromJson.value
           : this.forwardedFromJson,
+      mediaJson: data.mediaJson.present ? data.mediaJson.value : this.mediaJson,
+      mediaLocalPath: data.mediaLocalPath.present
+          ? data.mediaLocalPath.value
+          : this.mediaLocalPath,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       attempts: data.attempts.present ? data.attempts.value : this.attempts,
     );
@@ -1346,6 +1579,8 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
           ..write('clientTs: $clientTs, ')
           ..write('replyToJson: $replyToJson, ')
           ..write('forwardedFromJson: $forwardedFromJson, ')
+          ..write('mediaJson: $mediaJson, ')
+          ..write('mediaLocalPath: $mediaLocalPath, ')
           ..write('createdAt: $createdAt, ')
           ..write('attempts: $attempts')
           ..write(')'))
@@ -1360,6 +1595,8 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
     clientTs,
     replyToJson,
     forwardedFromJson,
+    mediaJson,
+    mediaLocalPath,
     createdAt,
     attempts,
   );
@@ -1373,6 +1610,8 @@ class OutboxData extends DataClass implements Insertable<OutboxData> {
           other.clientTs == this.clientTs &&
           other.replyToJson == this.replyToJson &&
           other.forwardedFromJson == this.forwardedFromJson &&
+          other.mediaJson == this.mediaJson &&
+          other.mediaLocalPath == this.mediaLocalPath &&
           other.createdAt == this.createdAt &&
           other.attempts == this.attempts);
 }
@@ -1384,6 +1623,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
   final Value<int> clientTs;
   final Value<String?> replyToJson;
   final Value<String?> forwardedFromJson;
+  final Value<String?> mediaJson;
+  final Value<String?> mediaLocalPath;
   final Value<DateTime> createdAt;
   final Value<int> attempts;
   final Value<int> rowid;
@@ -1394,6 +1635,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
     this.clientTs = const Value.absent(),
     this.replyToJson = const Value.absent(),
     this.forwardedFromJson = const Value.absent(),
+    this.mediaJson = const Value.absent(),
+    this.mediaLocalPath = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.attempts = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -1405,6 +1648,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
     required int clientTs,
     this.replyToJson = const Value.absent(),
     this.forwardedFromJson = const Value.absent(),
+    this.mediaJson = const Value.absent(),
+    this.mediaLocalPath = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.attempts = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -1419,6 +1664,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
     Expression<int>? clientTs,
     Expression<String>? replyToJson,
     Expression<String>? forwardedFromJson,
+    Expression<String>? mediaJson,
+    Expression<String>? mediaLocalPath,
     Expression<DateTime>? createdAt,
     Expression<int>? attempts,
     Expression<int>? rowid,
@@ -1430,6 +1677,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
       if (clientTs != null) 'client_ts': clientTs,
       if (replyToJson != null) 'reply_to_json': replyToJson,
       if (forwardedFromJson != null) 'forwarded_from_json': forwardedFromJson,
+      if (mediaJson != null) 'media_json': mediaJson,
+      if (mediaLocalPath != null) 'media_local_path': mediaLocalPath,
       if (createdAt != null) 'created_at': createdAt,
       if (attempts != null) 'attempts': attempts,
       if (rowid != null) 'rowid': rowid,
@@ -1443,6 +1692,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
     Value<int>? clientTs,
     Value<String?>? replyToJson,
     Value<String?>? forwardedFromJson,
+    Value<String?>? mediaJson,
+    Value<String?>? mediaLocalPath,
     Value<DateTime>? createdAt,
     Value<int>? attempts,
     Value<int>? rowid,
@@ -1454,6 +1705,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
       clientTs: clientTs ?? this.clientTs,
       replyToJson: replyToJson ?? this.replyToJson,
       forwardedFromJson: forwardedFromJson ?? this.forwardedFromJson,
+      mediaJson: mediaJson ?? this.mediaJson,
+      mediaLocalPath: mediaLocalPath ?? this.mediaLocalPath,
       createdAt: createdAt ?? this.createdAt,
       attempts: attempts ?? this.attempts,
       rowid: rowid ?? this.rowid,
@@ -1481,6 +1734,12 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
     if (forwardedFromJson.present) {
       map['forwarded_from_json'] = Variable<String>(forwardedFromJson.value);
     }
+    if (mediaJson.present) {
+      map['media_json'] = Variable<String>(mediaJson.value);
+    }
+    if (mediaLocalPath.present) {
+      map['media_local_path'] = Variable<String>(mediaLocalPath.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -1502,6 +1761,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxData> {
           ..write('clientTs: $clientTs, ')
           ..write('replyToJson: $replyToJson, ')
           ..write('forwardedFromJson: $forwardedFromJson, ')
+          ..write('mediaJson: $mediaJson, ')
+          ..write('mediaLocalPath: $mediaLocalPath, ')
           ..write('createdAt: $createdAt, ')
           ..write('attempts: $attempts, ')
           ..write('rowid: $rowid')
@@ -2365,6 +2626,9 @@ typedef $$MessagesTableCreateCompanionBuilder =
       Value<int> serverTs,
       Value<String?> replyToJson,
       Value<String?> forwardedFromJson,
+      Value<String?> mediaJson,
+      Value<String?> mediaLocalPath,
+      Value<String> mediaStatus,
       Value<DateTime> createdAt,
       Value<int> rowid,
     });
@@ -2381,6 +2645,9 @@ typedef $$MessagesTableUpdateCompanionBuilder =
       Value<int> serverTs,
       Value<String?> replyToJson,
       Value<String?> forwardedFromJson,
+      Value<String?> mediaJson,
+      Value<String?> mediaLocalPath,
+      Value<String> mediaStatus,
       Value<DateTime> createdAt,
       Value<int> rowid,
     });
@@ -2446,6 +2713,21 @@ class $$MessagesTableFilterComposer
 
   ColumnFilters<String> get forwardedFromJson => $composableBuilder(
     column: $table.forwardedFromJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mediaJson => $composableBuilder(
+    column: $table.mediaJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mediaLocalPath => $composableBuilder(
+    column: $table.mediaLocalPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mediaStatus => $composableBuilder(
+    column: $table.mediaStatus,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2519,6 +2801,21 @@ class $$MessagesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get mediaJson => $composableBuilder(
+    column: $table.mediaJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mediaLocalPath => $composableBuilder(
+    column: $table.mediaLocalPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mediaStatus => $composableBuilder(
+    column: $table.mediaStatus,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -2573,6 +2870,19 @@ class $$MessagesTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get mediaJson =>
+      $composableBuilder(column: $table.mediaJson, builder: (column) => column);
+
+  GeneratedColumn<String> get mediaLocalPath => $composableBuilder(
+    column: $table.mediaLocalPath,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get mediaStatus => $composableBuilder(
+    column: $table.mediaStatus,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 }
@@ -2616,6 +2926,9 @@ class $$MessagesTableTableManager
                 Value<int> serverTs = const Value.absent(),
                 Value<String?> replyToJson = const Value.absent(),
                 Value<String?> forwardedFromJson = const Value.absent(),
+                Value<String?> mediaJson = const Value.absent(),
+                Value<String?> mediaLocalPath = const Value.absent(),
+                Value<String> mediaStatus = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion(
@@ -2630,6 +2943,9 @@ class $$MessagesTableTableManager
                 serverTs: serverTs,
                 replyToJson: replyToJson,
                 forwardedFromJson: forwardedFromJson,
+                mediaJson: mediaJson,
+                mediaLocalPath: mediaLocalPath,
+                mediaStatus: mediaStatus,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -2646,6 +2962,9 @@ class $$MessagesTableTableManager
                 Value<int> serverTs = const Value.absent(),
                 Value<String?> replyToJson = const Value.absent(),
                 Value<String?> forwardedFromJson = const Value.absent(),
+                Value<String?> mediaJson = const Value.absent(),
+                Value<String?> mediaLocalPath = const Value.absent(),
+                Value<String> mediaStatus = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion.insert(
@@ -2660,6 +2979,9 @@ class $$MessagesTableTableManager
                 serverTs: serverTs,
                 replyToJson: replyToJson,
                 forwardedFromJson: forwardedFromJson,
+                mediaJson: mediaJson,
+                mediaLocalPath: mediaLocalPath,
+                mediaStatus: mediaStatus,
                 createdAt: createdAt,
                 rowid: rowid,
               ),
@@ -2702,6 +3024,8 @@ typedef $$OutboxTableCreateCompanionBuilder =
       required int clientTs,
       Value<String?> replyToJson,
       Value<String?> forwardedFromJson,
+      Value<String?> mediaJson,
+      Value<String?> mediaLocalPath,
       Value<DateTime> createdAt,
       Value<int> attempts,
       Value<int> rowid,
@@ -2714,6 +3038,8 @@ typedef $$OutboxTableUpdateCompanionBuilder =
       Value<int> clientTs,
       Value<String?> replyToJson,
       Value<String?> forwardedFromJson,
+      Value<String?> mediaJson,
+      Value<String?> mediaLocalPath,
       Value<DateTime> createdAt,
       Value<int> attempts,
       Value<int> rowid,
@@ -2755,6 +3081,16 @@ class $$OutboxTableFilterComposer
 
   ColumnFilters<String> get forwardedFromJson => $composableBuilder(
     column: $table.forwardedFromJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mediaJson => $composableBuilder(
+    column: $table.mediaJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mediaLocalPath => $composableBuilder(
+    column: $table.mediaLocalPath,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2808,6 +3144,16 @@ class $$OutboxTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get mediaJson => $composableBuilder(
+    column: $table.mediaJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mediaLocalPath => $composableBuilder(
+    column: $table.mediaLocalPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -2852,6 +3198,14 @@ class $$OutboxTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get mediaJson =>
+      $composableBuilder(column: $table.mediaJson, builder: (column) => column);
+
+  GeneratedColumn<String> get mediaLocalPath => $composableBuilder(
+    column: $table.mediaLocalPath,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 
@@ -2893,6 +3247,8 @@ class $$OutboxTableTableManager
                 Value<int> clientTs = const Value.absent(),
                 Value<String?> replyToJson = const Value.absent(),
                 Value<String?> forwardedFromJson = const Value.absent(),
+                Value<String?> mediaJson = const Value.absent(),
+                Value<String?> mediaLocalPath = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> attempts = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -2903,6 +3259,8 @@ class $$OutboxTableTableManager
                 clientTs: clientTs,
                 replyToJson: replyToJson,
                 forwardedFromJson: forwardedFromJson,
+                mediaJson: mediaJson,
+                mediaLocalPath: mediaLocalPath,
                 createdAt: createdAt,
                 attempts: attempts,
                 rowid: rowid,
@@ -2915,6 +3273,8 @@ class $$OutboxTableTableManager
                 required int clientTs,
                 Value<String?> replyToJson = const Value.absent(),
                 Value<String?> forwardedFromJson = const Value.absent(),
+                Value<String?> mediaJson = const Value.absent(),
+                Value<String?> mediaLocalPath = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> attempts = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -2925,6 +3285,8 @@ class $$OutboxTableTableManager
                 clientTs: clientTs,
                 replyToJson: replyToJson,
                 forwardedFromJson: forwardedFromJson,
+                mediaJson: mediaJson,
+                mediaLocalPath: mediaLocalPath,
                 createdAt: createdAt,
                 attempts: attempts,
                 rowid: rowid,

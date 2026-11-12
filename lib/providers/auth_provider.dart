@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/database.dart';
@@ -30,6 +31,7 @@ class AuthAuthenticated extends AuthState {
 class AuthNotifier extends AsyncNotifier<AuthState> {
   StreamSubscription<Map<String, dynamic>>? _frameSub;
   StreamSubscription<bool>? _connSub;
+  AppLifecycleListener? _lifecycle;
   String? _token;
   int _reconnectAttempt = 0;
   bool _reconnectScheduled = false;
@@ -39,9 +41,11 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final ws = ref.watch(wsClientProvider);
     _frameSub = ws.frames.listen(_onFrame);
     _connSub = ws.connected.listen(_onConnectionChanged);
+    _lifecycle = AppLifecycleListener(onResume: _onAppResumed);
     ref.onDispose(() {
       _frameSub?.cancel();
       _connSub?.cancel();
+      _lifecycle?.dispose();
     });
 
     final storage = ref.read(secureStorageProvider);
@@ -58,6 +62,14 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       unawaited(_connectAndAuth(saved));
     }
     return const AuthUnauthenticated();
+  }
+
+  void _onAppResumed() {
+    if (_token == null) return;
+    if (ref.read(wsClientProvider).isConnected) return;
+    _reconnectAttempt = 0;
+    _reconnectScheduled = false;
+    _connectAndAuth(_token!);
   }
 
   Future<void> login(String token) async {
@@ -136,11 +148,11 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       case 'read':
         await _handleRead(frame);
         break;
-      case 'msg_result':
-        await _handleMsgResult(frame);
-        break;
       case 'reaction':
         await _handleReaction(frame);
+        break;
+      case 'msg_result':
+        await _handleMsgResult(frame);
         break;
       default:
         break;
@@ -189,6 +201,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   }
 
   Future<void> _handleMsg(Map<String, dynamic> frame) async {
+    debugPrint('MSG chat=${frame['chat_id']} seq=${frame['seq']} media=${frame['media']}');
     final db = ref.read(databaseProvider);
     if (db == null) return;
     final ws = ref.read(wsClientProvider);
@@ -206,6 +219,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final forwardedFrom = frame['forwarded_from'];
     final forwardedFromJson =
         forwardedFrom != null ? jsonEncode(forwardedFrom) : null;
+    final media = frame['media'];
+    debugPrint('MSG media=${media != null}');
+    final mediaJson = media != null ? jsonEncode(media) : null;
 
     final inserted = await db.insertMessageIfAbsent(
       MessagesCompanion.insert(
@@ -220,6 +236,8 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         serverTs: Value(serverTs),
         replyToJson: Value(replyToJson),
         forwardedFromJson: Value(forwardedFromJson),
+        mediaJson: Value(mediaJson),
+        mediaStatus: Value(media != null ? 'pending' : 'none'),
       ),
     );
     ws.sendAck(chatId: chatId, seq: seq);

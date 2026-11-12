@@ -1,12 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
@@ -18,7 +23,10 @@ import '../providers/messages_provider.dart';
 import '../providers/outbox_provider.dart';
 import '../providers/presence_provider.dart';
 import '../providers/reactions_provider.dart';
+import '../services/media_service.dart';
 import 'chat_list_screen.dart' show OnlineDot, chatsProvider;
+import 'image_full_screen.dart';
+import 'video_bubble.dart';
 
 const _darkBg = Color(0xFF18191D);
 const _darkInputBg = Color(0xFF282E33);
@@ -62,6 +70,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _didInitialScroll = false;
 
   Message? _replyTo;
+  bool _uploading = false;
+  bool _showScrollDown = false;
 
   @override
   void initState() {
@@ -138,6 +148,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final visible = _positionsListener.itemPositions.value;
     if (visible.isEmpty) return;
 
+    // Показывать ли кнопку «вниз»: если последний item не виден.
+    final lastIndex = _messages.length - 1;
+    final lastVisible = visible.any((p) => p.index == lastIndex);
+    if (_showScrollDown == lastVisible) {
+      setState(() => _showScrollDown = !lastVisible);
+    }
+
     var maxSeq = _maxVisibleSeq;
     final myId = _myId();
     for (final p in visible) {
@@ -160,9 +177,51 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     };
   }
 
+  Future<String?> _token() async {
+    try {
+      return await ref
+          .read(secureStorageProvider)
+          .read(key: 'token_$kClientSlot');
+    } catch (_) {
+      return null;
+    }
+  }
+
   bool _isDeepSeekChat() {
     final members = widget.membersJson ?? '';
     return members.toLowerCase().split(',').contains('deepseek');
+  }
+
+  // ---------- Media helpers ----------
+
+  Map<String, dynamic>? _parseMedia(Message m) {
+    if (m.mediaJson == null) return null;
+    try {
+      return jsonDecode(m.mediaJson!) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _mediaDisplayName(Map<String, dynamic> media) {
+    final name = media['filename'];
+    if (name is String && name.isNotEmpty) return name;
+    final mime = media['mime'];
+    if (mime is String && mime.isNotEmpty) return mime;
+    return 'файл';
+  }
+
+  Message? _findOriginal(int seq) {
+    for (final m in _messages) {
+      if (m.seq == seq) return m;
+    }
+    return null;
+  }
+
+  String _replyPreview(Message m) {
+    final media = _parseMedia(m);
+    if (media != null) return _mediaDisplayName(media);
+    return previewText(m.payload);
   }
 
   Future<void> _send() async {
@@ -174,7 +233,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       replyTo = {
         'seq': r.seq,
         'from': r.from,
-        'preview': previewText(r.payload),
+        'preview': _replyPreview(r),
       };
     }
     _controller.clear();
@@ -234,6 +293,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           curve: Curves.easeOut,
         );
       }
+      if (mounted) setState(() => _showScrollDown = false);
     });
   }
 
@@ -320,6 +380,265 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return Text.rich(TextSpan(children: spans));
   }
 
+  // ---------- MEDIA ----------
+
+  Future<File?> _copyToPermanent(XFile picked) async {
+    try {
+      final appDir = await getApplicationDocumentsDirectory();
+      final mediaDir = Directory(p.join(appDir.path, 'media', widget.chatId));
+      await mediaDir.create(recursive: true);
+      final name = p.basename(picked.path);
+      final unique = '${DateTime.now().microsecondsSinceEpoch}_$name';
+      final dest = File(p.join(mediaDir.path, unique));
+
+      final bytes = await picked.readAsBytes();
+      await dest.writeAsBytes(bytes);
+      return dest;
+    } catch (e) {
+      debugPrint('COPY ERROR: $e');
+      return null;
+    }
+  }
+
+  Future<void> _pickAndSendMedia() async {
+    if (_uploading) return;
+
+    XFile? picked;
+    try {
+      picked = await openFile();
+    } catch (_) {
+      return;
+    }
+    if (picked == null) return;
+
+    final copied = await _copyToPermanent(picked);
+    if (copied == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось скопировать файл')),
+        );
+      }
+      return;
+    }
+
+    final file = copied;
+    final mime = mimeFromPath(file.path);
+    final filename = p.basename(picked.path);
+    final token = await _token();
+    if (token == null) return;
+
+    setState(() => _uploading = true);
+    try {
+      final svc = MediaService(token: token);
+      final sha = await svc.ensureUploaded(
+        file: file,
+        chatId: widget.chatId,
+        ext: extFromMime(mime),
+      );
+      if (sha == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Не удалось загрузить файл')),
+          );
+        }
+        return;
+      }
+      final size = await file.length();
+      await ref.read(outboxProvider.notifier).send(
+            chatId: widget.chatId,
+            payload: '',
+            media: {
+              'media_id': sha,
+              'mime': mime,
+              'size': size,
+              'filename': filename,
+            },
+            mediaLocalPath: file.path,
+          );
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  Future<void> _startDownload(Message m) async {
+    final media = _parseMedia(m);
+    if (media == null) return;
+    final sha = media['media_id'] as String?;
+    final mime = media['mime'] as String? ?? 'application/octet-stream';
+    if (sha == null) return;
+    final token = await _token();
+    if (token == null) return;
+
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    await db.updateMessageMedia(
+      chatId: m.chatId,
+      seq: m.seq,
+      mediaStatus: 'downloading',
+    );
+
+    final svc = MediaService(token: token);
+    final path = await svc.ensureDownloaded(
+      sha: sha,
+      chatId: m.chatId,
+      ext: extFromMime(mime),
+    );
+    if (path == null) {
+      await db.updateMessageMedia(
+        chatId: m.chatId,
+        seq: m.seq,
+        mediaStatus: 'failed',
+      );
+      return;
+    }
+    await db.updateMessageMedia(
+      chatId: m.chatId,
+      seq: m.seq,
+      mediaLocalPath: path,
+      mediaStatus: 'downloaded',
+    );
+  }
+
+  Widget _mediaBubble(Message m, bool isDark) {
+    final media = _parseMedia(m);
+    if (media == null) return const SizedBox.shrink();
+    final mime = media['mime'] as String? ?? '';
+    final displayName = _mediaDisplayName(media);
+    final localPath = m.mediaLocalPath;
+    final status = m.mediaStatus;
+
+    if (localPath == null) {
+      if (status == 'downloading') {
+        return const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: SizedBox(
+            width: 32,
+            height: 32,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        );
+      }
+      return InkWell(
+        onTap: () => _startDownload(m),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.download),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  status == 'failed'
+                      ? 'Ошибка. Повторить?'
+                      : 'Скачать: $displayName',
+                  style: TextStyle(
+                    fontSize: 18,
+                    color: isDark ? _darkMsgText : null,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final exists = File(localPath).existsSync();
+    if (!exists) {
+      return InkWell(
+        onTap: () => _startDownload(m),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.download),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'Файл недоступен. Скачать?',
+                  style: TextStyle(
+                    fontSize: 18,
+                    color: isDark ? _darkMsgText : null,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (mime.startsWith('image/')) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: GestureDetector(
+          onTap: () {
+            Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => ImageFullScreen(path: localPath),
+            ));
+          },
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 260),
+            child: Image.file(
+              File(localPath),
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stack) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'Не удалось показать изображение',
+                  style: TextStyle(
+                    fontSize: 18,
+                    color: isDark ? _darkMsgText : null,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (mime.startsWith('video/')) {
+      return VideoBubble(path: localPath);
+    }
+
+    // Документ — имя файла + открыть через open_filex
+    return InkWell(
+      onTap: () async {
+        final result = await OpenFilex.open(localPath);
+        if (result.type != ResultType.done) {
+          debugPrint('OpenFilex error: ${result.message}');
+        }
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.insert_drive_file),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                displayName,
+                style: TextStyle(
+                  fontSize: 18,
+                  color: isDark ? _darkMsgText : null,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---------- MENU ----------
+
   Future<void> _showMessageMenu(
     BuildContext context,
     Message m,
@@ -380,7 +699,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       setState(() => _replyTo = m);
       _focusNode.requestFocus();
     } else if (result == 'copy') {
-      await Clipboard.setData(ClipboardData(text: m.payload));
+      final media = _parseMedia(m);
+      final text = media != null ? _mediaDisplayName(media) : m.payload;
+      await Clipboard.setData(ClipboardData(text: text));
     } else if (result == 'forward') {
       await _showForwardSheet(m);
     } else if (result == 'reaction') {
@@ -425,6 +746,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _forwardTo(String targetChatId, Message m) async {
+    Map<String, dynamic>? media;
+    if (m.mediaJson != null) {
+      try {
+        media = jsonDecode(m.mediaJson!) as Map<String, dynamic>;
+      } catch (_) {}
+    }
     await ref.read(outboxProvider.notifier).send(
           chatId: targetChatId,
           payload: m.payload,
@@ -433,6 +760,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             'from': m.from,
             'seq': m.seq,
           },
+          media: media,
+          mediaLocalPath: m.mediaLocalPath,
         );
   }
 
@@ -568,6 +897,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final seq = (reply['seq'] as int?) ?? 0;
     final color = isDark ? _darkTime : Colors.black54;
 
+    // Для reply на картинку — квадратное мини-превью (48×48).
+    final original = _findOriginal(seq);
+    final originalMedia = original != null ? _parseMedia(original) : null;
+    final originalMime = originalMedia?['mime'] as String? ?? '';
+    final originalPath = original?.mediaLocalPath;
+    final showThumb = originalMime.startsWith('image/') &&
+        originalPath != null &&
+        File(originalPath).existsSync();
+
     return GestureDetector(
       onTap: seq > 0 ? () => onTap(seq) : null,
       child: Container(
@@ -578,22 +916,45 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             left: BorderSide(color: color, width: 3),
           ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Text(
-              from,
-              style: TextStyle(
-                color: color,
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
+            if (showThumb) ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: Image.file(
+                    File(originalPath),
+                    fit: BoxFit.cover,
+                  ),
+                ),
               ),
-            ),
-            Text(
-              preview,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: color, fontSize: 16),
+              const SizedBox(width: 6),
+            ],
+            Flexible(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    from,
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Text(
+                    preview,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: color, fontSize: 16),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -728,103 +1089,128 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       body: Column(
         children: [
           Expanded(
-            child: messagesAsync.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (e, _) => Center(child: Text('Ошибка: $e')),
-              data: (list) {
-                if (list.isEmpty) {
-                  return const Center(child: Text('Нет сообщений'));
-                }
-                return ScrollablePositionedList.builder(
-                  key: ValueKey(widget.chatId),
-                  itemScrollController: _scrollController,
-                  itemPositionsListener: _positionsListener,
-                  itemCount: list.length,
-                  itemBuilder: (context, i) {
-                    final m = list[i];
-                    final isMine = m.from == myId;
-                    final time = _formatTime(m.clientTs);
-                    final reply = _parseReply(m);
-                    final forwarded = _parseForwarded(m);
-                    final msgReactions = reactionsBySeq[m.seq] ?? const [];
+            child: Stack(
+              children: [
+                messagesAsync.when(
+                  loading: () =>
+                      const Center(child: CircularProgressIndicator()),
+                  error: (e, _) => Center(child: Text('Ошибка: $e')),
+                  data: (list) {
+                    if (list.isEmpty) {
+                      return const Center(child: Text('Нет сообщений'));
+                    }
+                    return ScrollablePositionedList.builder(
+                      key: ValueKey(widget.chatId),
+                      itemScrollController: _scrollController,
+                      itemPositionsListener: _positionsListener,
+                      itemCount: list.length,
+                      itemBuilder: (context, i) {
+                        final m = list[i];
+                        final isMine = m.from == myId;
+                        final time = _formatTime(m.clientTs);
+                        final reply = _parseReply(m);
+                        final forwarded = _parseForwarded(m);
+                        final msgReactions =
+                            reactionsBySeq[m.seq] ?? const [];
+                        final hasMedia = m.mediaJson != null;
 
-                    final content = Column(
-                      crossAxisAlignment: isMine
-                          ? CrossAxisAlignment.end
-                          : CrossAxisAlignment.start,
-                      children: [
-                        if (forwarded != null)
-                          _forwardedBlock(forwarded, isDark),
-                        if (reply != null)
-                          _replyBlock(reply, isDark, _scrollToSeq),
-                        _buildMessageText(m.payload, isDark),
-                        if (msgReactions.isNotEmpty)
-                          _reactionsRow(msgReactions, isDark),
-                        const SizedBox(height: 4),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
+                        final content = Column(
+                          crossAxisAlignment: isMine
+                              ? CrossAxisAlignment.end
+                              : CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              isMine ? time : '${m.from}, $time',
-                              style: TextStyle(
-                                color: isDark ? _darkTime : null,
-                                fontSize: 20,
-                              ),
+                            if (forwarded != null)
+                              _forwardedBlock(forwarded, isDark),
+                            if (reply != null)
+                              _replyBlock(reply, isDark, _scrollToSeq),
+                            if (hasMedia) _mediaBubble(m, isDark),
+                            if (m.payload.isNotEmpty)
+                              _buildMessageText(m.payload, isDark),
+                            if (msgReactions.isNotEmpty)
+                              _reactionsRow(msgReactions, isDark),
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  isMine ? time : '${m.from}, $time',
+                                  style: TextStyle(
+                                    color: isDark ? _darkTime : null,
+                                    fontSize: 20,
+                                  ),
+                                ),
+                                if (isMine) ...[
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    _statusIcon(m.status),
+                                    size: 28,
+                                    color: isDark ? _darkCheck : null,
+                                  ),
+                                ],
+                              ],
                             ),
-                            if (isMine) ...[
-                              const SizedBox(width: 4),
-                              Icon(
-                                _statusIcon(m.status),
-                                size: 28,
-                                color: isDark ? _darkCheck : null,
-                              ),
-                            ],
                           ],
-                        ),
-                      ],
-                    );
+                        );
 
-                    final bubble = Container(
-                      padding: EdgeInsets.all(isDark ? 15 : 20),
-                      decoration: BoxDecoration(
-                        color: isDark ? _darkMsgBg : null,
-                        borderRadius: BorderRadius.circular(12),
-                        border: isDark
-                            ? null
-                            : Border.all(color: Colors.black12),
-                      ),
-                      child: content,
-                    );
+                        final bubble = Container(
+                          padding: EdgeInsets.all(isDark ? 15 : 20),
+                          decoration: BoxDecoration(
+                            color: isDark ? _darkMsgBg : null,
+                            borderRadius: BorderRadius.circular(12),
+                            border: isDark
+                                ? null
+                                : Border.all(color: Colors.black12),
+                          ),
+                          child: content,
+                        );
 
-                    return GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onLongPress: () {
-                        final box = context.findRenderObject() as RenderBox?;
-                        final pos = box != null
-                            ? box.localToGlobal(Offset.zero)
-                            : Offset.zero;
-                        _showMessageMenu(context, m, pos);
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onLongPress: () {
+                            final box =
+                                context.findRenderObject() as RenderBox?;
+                            final pos = box != null
+                                ? box.localToGlobal(Offset.zero)
+                                : Offset.zero;
+                            _showMessageMenu(context, m, pos);
+                          },
+                          onSecondaryTapDown: (d) =>
+                              _showMessageMenu(context, m, d.globalPosition),
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              left: isMine ? 100 : 8,
+                              right: isMine ? 8 : 100,
+                              top: 4,
+                              bottom: 4,
+                            ),
+                            child: Align(
+                              alignment: isMine
+                                  ? Alignment.centerRight
+                                  : Alignment.centerLeft,
+                              child: bubble,
+                            ),
+                          ),
+                        );
                       },
-                      onSecondaryTapDown: (d) =>
-                          _showMessageMenu(context, m, d.globalPosition),
-                      child: Padding(
-                        padding: EdgeInsets.only(
-                          left: isMine ? 100 : 8,
-                          right: isMine ? 8 : 100,
-                          top: 4,
-                          bottom: 4,
-                        ),
-                        child: Align(
-                          alignment: isMine
-                              ? Alignment.centerRight
-                              : Alignment.centerLeft,
-                          child: bubble,
-                        ),
-                      ),
                     );
                   },
-                );
-              },
+                ),
+                if (_showScrollDown)
+                  Positioned(
+                    right: 16,
+                    bottom: 16,
+                    child: FloatingActionButton.small(
+                      heroTag: 'scrollDown',
+                      backgroundColor: isDark
+                          ? _darkMsgBg.withValues(alpha: 0.8)
+                          : Colors.white.withValues(alpha: 0.8),
+                      foregroundColor:
+                          isDark ? _darkMsgText : Colors.black87,
+                      onPressed: () => _scrollToBottom(_messages.length),
+                      child: const Icon(Icons.arrow_downward),
+                    ),
+                  ),
+              ],
             ),
           ),
           if (_replyTo != null)
@@ -846,7 +1232,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           ),
                         ),
                         Text(
-                          previewText(_replyTo!.payload),
+                          _replyPreview(_replyTo!),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -870,6 +1256,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
+                  IconButton(
+                    icon: _uploading
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.attach_file, size: 28),
+                    onPressed: _uploading ? null : _pickAndSendMedia,
+                    tooltip: 'Прикрепить',
+                  ),
                   Expanded(
                     child: TextField(
                       controller: _controller,

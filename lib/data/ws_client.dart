@@ -123,6 +123,7 @@ class WsClient {
     String enc = 'none',
     Map<String, dynamic>? replyTo,
     Map<String, dynamic>? forwardedFrom,
+    Map<String, dynamic>? media,
   }) {
     return send({
       'type': 'msg',
@@ -133,6 +134,7 @@ class WsClient {
       'client_ts': DateTime.now().millisecondsSinceEpoch,
       if (replyTo != null) 'reply_to': replyTo,
       if (forwardedFrom != null) 'forwarded_from': forwardedFrom,
+      if (media != null) 'media': media,
     });
   }
 

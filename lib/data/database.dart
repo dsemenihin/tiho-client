@@ -28,6 +28,9 @@ class Messages extends Table {
   IntColumn get serverTs => integer().withDefault(const Constant(0))();
   TextColumn get replyToJson => text().nullable()();
   TextColumn get forwardedFromJson => text().nullable()();
+  TextColumn get mediaJson => text().nullable()();
+  TextColumn get mediaLocalPath => text().nullable()();
+  TextColumn get mediaStatus => text().withDefault(const Constant('none'))();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
 
   @override
@@ -41,6 +44,8 @@ class Outbox extends Table {
   IntColumn get clientTs => integer()();
   TextColumn get replyToJson => text().nullable()();
   TextColumn get forwardedFromJson => text().nullable()();
+  TextColumn get mediaJson => text().nullable()();
+  TextColumn get mediaLocalPath => text().nullable()();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
   IntColumn get attempts => integer().withDefault(const Constant(0))();
 
@@ -76,10 +81,8 @@ class AppDatabase extends _$AppDatabase {
   final String clientId;
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
-  // Для MVP: при смене схемы — пересоздать таблицы (данные теряются,
-  // приложение не падает). destructiveFallback — стандартный путь Drift.
   @override
   MigrationStrategy get migration => destructiveFallback;
 
@@ -202,8 +205,6 @@ class AppDatabase extends _$AppDatabase {
 
   // ---------- Reactions ----------
 
-  /// Upsert: одна реакция на пользователя на сообщение.
-  /// emoji == '' — убрать.
   Future<void> upsertReaction({
     required String chatId,
     required int seq,
@@ -230,6 +231,42 @@ class AppDatabase extends _$AppDatabase {
 
   Stream<List<Reaction>> watchReactions(String chatId) {
     return (select(reactions)..where((t) => t.chatId.equals(chatId))).watch();
+  }
+
+  // ---------- Media ----------
+
+  Future<void> updateMessageMedia({
+    required String chatId,
+    required int seq,
+    String? mediaJson,
+    String? mediaLocalPath,
+    String? mediaStatus,
+  }) async {
+    final comp = MessagesCompanion(
+      mediaJson: mediaJson != null ? Value(mediaJson) : const Value.absent(),
+      mediaLocalPath:
+          mediaLocalPath != null ? Value(mediaLocalPath) : const Value.absent(),
+      mediaStatus:
+          mediaStatus != null ? Value(mediaStatus) : const Value.absent(),
+    );
+    await (update(messages)
+          ..where((t) => t.chatId.equals(chatId) & t.seq.equals(seq)))
+        .write(comp);
+  }
+
+  Future<void> updateMessageMediaByClientMsgId({
+    required String clientMsgId,
+    String? mediaLocalPath,
+    String? mediaStatus,
+  }) async {
+    final comp = MessagesCompanion(
+      mediaLocalPath:
+          mediaLocalPath != null ? Value(mediaLocalPath) : const Value.absent(),
+      mediaStatus:
+          mediaStatus != null ? Value(mediaStatus) : const Value.absent(),
+    );
+    await (update(messages)..where((t) => t.clientMsgId.equals(clientMsgId)))
+        .write(comp);
   }
 }
 

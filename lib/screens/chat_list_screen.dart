@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -74,7 +77,6 @@ class ChatListScreen extends ConsumerWidget {
           return ListView.builder(
             itemCount: list.length + 1,
             itemBuilder: (context, i) {
-              // Раздел «Настройки» внизу, с Divider перед ним.
               if (i == list.length) {
                 return Column(
                   mainAxisSize: MainAxisSize.min,
@@ -109,8 +111,6 @@ class ChatListScreen extends ConsumerWidget {
                   lastMsg.from != myId &&
                   lastMsg.seq > myUpTo;
 
-              final preview = previewText(lastMsg?.payload ?? '');
-
               return ListTile(
                 leading: const CircleAvatar(
                   child: Icon(Icons.chat, size: 28),
@@ -123,14 +123,13 @@ class ChatListScreen extends ConsumerWidget {
                     if (online) const OnlineDot(),
                   ],
                 ),
-                subtitle: Text(
-                  preview,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: previewStyle.copyWith(
+                subtitle: _buildPreview(
+                  lastMsg,
+                  previewStyle.copyWith(
                     fontWeight:
                         unread ? FontWeight.bold : FontWeight.normal,
                   ),
+                  isDark,
                 ),
                 onTap: () {
                   Navigator.of(context).push(MaterialPageRoute(
@@ -149,6 +148,110 @@ class ChatListScreen extends ConsumerWidget {
       ),
     );
   }
+
+  Widget _buildPreview(Message? m, TextStyle style, bool isDark) {
+    if (m == null) {
+      return Text('Нет сообщений', style: style, maxLines: 1);
+    }
+    final media = _parseMedia(m);
+    if (media == null) {
+      return Text(
+        previewText(m.payload),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    }
+    final mime = (media['mime'] as String?) ?? '';
+    final name = _mediaDisplayName(media);
+    final localPath = m.mediaLocalPath;
+
+    // Картинка — мини-превью 20×20 + текст
+    if (mime.startsWith('image/') &&
+        localPath != null &&
+        File(localPath).existsSync()) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: SizedBox(
+              width: 20,
+              height: 20,
+              child: Image.file(
+                File(localPath),
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stack) =>
+                    const Icon(Icons.image, size: 20),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              'Фото',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            ),
+          ),
+        ],
+      );
+    }
+
+    // Видео — иконка + имя файла
+    if (mime.startsWith('video/')) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.videocam, size: 20, color: style.color),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            ),
+          ),
+        ],
+      );
+    }
+
+    // Документ — иконка + имя файла
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.insert_drive_file, size: 20, color: style.color),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Map<String, dynamic>? _parseMedia(Message m) {
+  if (m.mediaJson == null) return null;
+  try {
+    return jsonDecode(m.mediaJson!) as Map<String, dynamic>;
+  } catch (_) {
+    return null;
+  }
+}
+
+String _mediaDisplayName(Map<String, dynamic> media) {
+  final name = media['filename'];
+  if (name is String && name.isNotEmpty) return name;
+  final mime = media['mime'];
+  if (mime is String && mime.isNotEmpty) return mime;
+  return 'файл';
 }
 
 String opponentId(Chat chat, String myId) {
