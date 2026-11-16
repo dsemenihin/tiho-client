@@ -10,8 +10,10 @@ import 'data_providers.dart';
 import 'outbox_provider.dart';
 import 'presence_provider.dart';
 
-const String kClientSlot =
-    String.fromEnvironment('CLIENT_ID', defaultValue: 'default');
+const String kClientSlot = String.fromEnvironment(
+  'CLIENT_ID',
+  defaultValue: 'default',
+);
 
 String get _tokenKey => 'token_$kClientSlot';
 
@@ -116,8 +118,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     if (_reconnectScheduled) return;
     _reconnectScheduled = true;
     _reconnectAttempt++;
-    final delayMs =
-        (1000 * (1 << (_reconnectAttempt - 1))).clamp(1000, 30000);
+    final delayMs = (1000 * (1 << (_reconnectAttempt - 1))).clamp(1000, 30000);
     Future.delayed(Duration(milliseconds: delayMs), () {
       _reconnectScheduled = false;
       if (_token != null && !ref.read(wsClientProvider).isConnected) {
@@ -148,11 +149,17 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       case 'read':
         await _handleRead(frame);
         break;
+      case 'read_result':
+        await _handleReadResult(frame);
+        break;
       case 'reaction':
         await _handleReaction(frame);
         break;
       case 'msg_result':
         await _handleMsgResult(frame);
+        break;
+      case 'error':
+        _handleError(frame);
         break;
       default:
         break;
@@ -187,12 +194,14 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final hwm = (frame['read_hwm'] as List<dynamic>? ?? []);
     for (final raw in hwm) {
       final h = raw as Map<String, dynamic>;
-      await db.upsertReadHwm(ReadHwmCompanion.insert(
-        chatId: h['chat_id'] as String,
-        reader: h['reader'] as String,
-        upTo: h['up_to'] as int,
-        readTs: Value((h['read_ts'] as int?) ?? 0),
-      ));
+      await db.upsertReadHwm(
+        ReadHwmCompanion.insert(
+          chatId: h['chat_id'] as String,
+          reader: h['reader'] as String,
+          upTo: h['up_to'] as int,
+          readTs: Value((h['read_ts'] as int?) ?? 0),
+        ),
+      );
     }
 
     state = AsyncData(AuthAuthenticated(clientId: clientId));
@@ -201,7 +210,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   }
 
   Future<void> _handleMsg(Map<String, dynamic> frame) async {
-    debugPrint('MSG chat=${frame['chat_id']} seq=${frame['seq']} media=${frame['media']}');
+    debugPrint(
+      'MSG chat=${frame['chat_id']} seq=${frame['seq']} media=${frame['media']}',
+    );
     final db = ref.read(databaseProvider);
     if (db == null) return;
     final ws = ref.read(wsClientProvider);
@@ -217,8 +228,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final replyTo = frame['reply_to'];
     final replyToJson = replyTo != null ? jsonEncode(replyTo) : null;
     final forwardedFrom = frame['forwarded_from'];
-    final forwardedFromJson =
-        forwardedFrom != null ? jsonEncode(forwardedFrom) : null;
+    final forwardedFromJson = forwardedFrom != null
+        ? jsonEncode(forwardedFrom)
+        : null;
     final media = frame['media'];
     debugPrint('MSG media=${media != null}');
     final mediaJson = media != null ? jsonEncode(media) : null;
@@ -262,13 +274,40 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final upTo = frame['up_to'] as int;
     final readTs = (frame['read_ts'] as int?) ?? 0;
 
-    await db.upsertReadHwm(ReadHwmCompanion.insert(
-      chatId: chatId,
-      reader: reader,
-      upTo: upTo,
-      readTs: Value(readTs),
-    ));
-    await db.markOwnMessagesRead(chatId, upTo);
+    await db.upsertReadHwm(
+      ReadHwmCompanion.insert(
+        chatId: chatId,
+        reader: reader,
+        upTo: upTo,
+        readTs: Value(readTs),
+      ),
+    );
+    // ✓✓ ставим только на СВОИ сообщения (PROTOCOL.md §6.3).
+    final me = ref.read(clientIdProvider);
+    if (me != null) {
+      await db.markOwnMessagesRead(chatId, me, upTo);
+    }
+  }
+
+  /// Ответ сервера на наш кадр `read` (PROTOCOL.md §6.2).
+  /// `stored`/`delivered` — hwm сохранён, применяем ✓✓.
+  /// `degraded` — сервер не сохранил hwm (Redis недоступен): ✓✓ не ставим,
+  /// иначе после реконнекта hwm откатится и ✓✓ «пропадут».
+  Future<void> _handleReadResult(Map<String, dynamic> frame) async {
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    final chatId = frame['chat_id'] as String;
+    final upTo = (frame['up_to'] as int?) ?? 0;
+    final status = (frame['status'] as String?) ?? 'degraded';
+
+    if (status == 'degraded') {
+      debugPrint('read_result degraded chat=$chatId up_to=$upTo');
+      return;
+    }
+
+    final me = ref.read(clientIdProvider);
+    if (me == null) return;
+    await db.markOwnMessagesRead(chatId, me, upTo);
   }
 
   Future<void> _handleReaction(Map<String, dynamic> frame) async {
@@ -310,6 +349,28 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       status: status,
     );
     await db.removeOutbox(clientMsgId);
+  }
+
+  /// Кадр `error` от сервера (PROTOCOL.md §8).
+  /// rate_limited — ждём retry_after_ms и повторяем отправку из outbox
+  /// (сообщение осталось в outbox, т.к. msg_result не пришёл).
+  /// Остальные коды — только логируем: сообщение остаётся в outbox
+  /// и уйдёт при следующем resendAll (at-least-once, дедуп по client_msg_id).
+  void _handleError(Map<String, dynamic> frame) {
+    final code = (frame['code'] as String?) ?? 'unknown';
+    final ref_ = frame['ref'] as Map<String, dynamic>?;
+    final retryAfterMs = (frame['retry_after_ms'] as int?) ?? 0;
+    debugPrint('error code=$code ref=$ref_ retry_after_ms=$retryAfterMs');
+
+    if (code == 'rate_limited') {
+      // Небольшой запас сверху, чтобы не попасть в тот же бакет.
+      final delay = Duration(milliseconds: retryAfterMs + 100);
+      Future.delayed(delay, () {
+        if (ref.read(wsClientProvider).isConnected) {
+          ref.read(outboxProvider.notifier).resendAll();
+        }
+      });
+    }
   }
 }
 

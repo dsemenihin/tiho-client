@@ -24,7 +24,6 @@ class WsClient {
   bool _isConnected = false;
   bool get isConnected => _isConnected;
 
-  Timer? _pingTimer;
   Timer? _pongTimeout;
 
   bool _disconnectedNotified = false;
@@ -80,9 +79,10 @@ class WsClient {
     _frames.add(frame);
   }
 
+  // Таймаут на отсутствие ping от сервера. Отдельный периодический таймер
+  // не нужен: сервер сам шлёт ping каждые 30 сек, а _resetPongTimeout
+  // перезапускается на каждом входящем кадре.
   void _startPing() {
-    _pingTimer?.cancel();
-    _pingTimer = Timer.periodic(const Duration(seconds: 30), (_) {});
     _resetPongTimeout();
   }
 
@@ -98,7 +98,6 @@ class WsClient {
     _disconnectedNotified = true;
     _isConnected = false;
     _connected.add(false);
-    _pingTimer?.cancel();
     _pongTimeout?.cancel();
     _sub?.cancel();
     _sub = null;
@@ -151,6 +150,12 @@ class WsClient {
     });
   }
 
+  /// Запрос актуального статуса участника (PROTOCOL.md §3.2).
+  /// Ответ придёт обычным кадром `presence`.
+  bool sendPresenceQuery({required String clientId}) {
+    return send({'type': 'presence_query', 'client_id': clientId});
+  }
+
   bool sendReaction({
     required String chatId,
     required int seq,
@@ -174,7 +179,6 @@ class WsClient {
   }
 
   Future<void> disconnect() async {
-    _pingTimer?.cancel();
     _pongTimeout?.cancel();
     await _closeChannel();
     _onDisconnected();

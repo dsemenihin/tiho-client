@@ -89,16 +89,19 @@ class AppDatabase extends _$AppDatabase {
   // ---------- Chats ----------
 
   Future<void> upsertChat(String chatId, List<String> members, int lastSeq) {
-    return into(chats).insertOnConflictUpdate(ChatsCompanion.insert(
-      chatId: chatId,
-      membersJson: members.join(','),
-      lastSeq: Value(lastSeq),
-    ));
+    return into(chats).insertOnConflictUpdate(
+      ChatsCompanion.insert(
+        chatId: chatId,
+        membersJson: members.join(','),
+        lastSeq: Value(lastSeq),
+      ),
+    );
   }
 
   Future<void> updateChatLastSeq(String chatId, int lastSeq) {
-    return (update(chats)..where((t) => t.chatId.equals(chatId)))
-        .write(ChatsCompanion(lastSeq: Value(lastSeq)));
+    return (update(chats)..where((t) => t.chatId.equals(chatId))).write(
+      ChatsCompanion(lastSeq: Value(lastSeq)),
+    );
   }
 
   Stream<List<Chat>> watchChats() => select(chats).watch();
@@ -106,10 +109,9 @@ class AppDatabase extends _$AppDatabase {
   // ---------- Messages ----------
 
   Future<bool> insertMessageIfAbsent(MessagesCompanion msg) async {
-    final rows = await into(messages).insert(
-      msg,
-      mode: InsertMode.insertOrIgnore,
-    );
+    final rows = await into(
+      messages,
+    ).insert(msg, mode: InsertMode.insertOrIgnore);
     return rows > 0;
   }
 
@@ -145,7 +147,9 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<void> updateMessageStatusByClientMsgId(
-      String clientMsgId, String status) {
+    String clientMsgId,
+    String status,
+  ) {
     return (update(messages)..where((t) => t.clientMsgId.equals(clientMsgId)))
         .write(MessagesCompanion(status: Value(status)));
   }
@@ -159,12 +163,17 @@ class AppDatabase extends _$AppDatabase {
         .write(MessagesCompanion(seq: Value(seq), status: Value(status)));
   }
 
-  Future<void> markOwnMessagesRead(String chatId, int upTo) async {
-    await (update(messages)
-          ..where((t) =>
+  /// Помечает «прочитанными» только СВОИ сообщения (from == me)
+  /// с seq <= upTo. Чужие сообщения не трогаем: ✓✓ ставится
+  /// только на собственные сообщения (PROTOCOL.md §6.3).
+  Future<void> markOwnMessagesRead(String chatId, String me, int upTo) async {
+    await (update(messages)..where(
+          (t) =>
               t.chatId.equals(chatId) &
+              t.from.equals(me) &
               t.seq.isSmallerOrEqualValue(upTo) &
-              t.status.isNotValue('read')))
+              t.status.isNotValue('read'),
+        ))
         .write(const MessagesCompanion(status: Value('read')));
   }
 
@@ -180,8 +189,7 @@ class AppDatabase extends _$AppDatabase {
       into(outbox).insertOnConflictUpdate(row);
 
   Future<List<OutboxData>> pendingOutbox() =>
-      (select(outbox)..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
-          .get();
+      (select(outbox)..orderBy([(t) => OrderingTerm.asc(t.createdAt)])).get();
 
   Future<void> removeOutbox(String clientMsgId) =>
       (delete(outbox)..where((t) => t.clientMsgId.equals(clientMsgId))).go();
@@ -212,21 +220,24 @@ class AppDatabase extends _$AppDatabase {
     required String emoji,
   }) async {
     if (emoji.isEmpty) {
-      await (delete(reactions)
-            ..where((t) =>
+      await (delete(reactions)..where(
+            (t) =>
                 t.chatId.equals(chatId) &
                 t.seq.equals(seq) &
-                t.userId.equals(userId)))
+                t.userId.equals(userId),
+          ))
           .go();
       return;
     }
-    await into(reactions).insertOnConflictUpdate(ReactionsCompanion.insert(
-      chatId: chatId,
-      seq: seq,
-      userId: userId,
-      emoji: emoji,
-      updatedAt: Value(DateTime.now()),
-    ));
+    await into(reactions).insertOnConflictUpdate(
+      ReactionsCompanion.insert(
+        chatId: chatId,
+        seq: seq,
+        userId: userId,
+        emoji: emoji,
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
   }
 
   Stream<List<Reaction>> watchReactions(String chatId) {
@@ -244,14 +255,16 @@ class AppDatabase extends _$AppDatabase {
   }) async {
     final comp = MessagesCompanion(
       mediaJson: mediaJson != null ? Value(mediaJson) : const Value.absent(),
-      mediaLocalPath:
-          mediaLocalPath != null ? Value(mediaLocalPath) : const Value.absent(),
-      mediaStatus:
-          mediaStatus != null ? Value(mediaStatus) : const Value.absent(),
+      mediaLocalPath: mediaLocalPath != null
+          ? Value(mediaLocalPath)
+          : const Value.absent(),
+      mediaStatus: mediaStatus != null
+          ? Value(mediaStatus)
+          : const Value.absent(),
     );
-    await (update(messages)
-          ..where((t) => t.chatId.equals(chatId) & t.seq.equals(seq)))
-        .write(comp);
+    await (update(
+      messages,
+    )..where((t) => t.chatId.equals(chatId) & t.seq.equals(seq))).write(comp);
   }
 
   Future<void> updateMessageMediaByClientMsgId({
@@ -260,13 +273,16 @@ class AppDatabase extends _$AppDatabase {
     String? mediaStatus,
   }) async {
     final comp = MessagesCompanion(
-      mediaLocalPath:
-          mediaLocalPath != null ? Value(mediaLocalPath) : const Value.absent(),
-      mediaStatus:
-          mediaStatus != null ? Value(mediaStatus) : const Value.absent(),
+      mediaLocalPath: mediaLocalPath != null
+          ? Value(mediaLocalPath)
+          : const Value.absent(),
+      mediaStatus: mediaStatus != null
+          ? Value(mediaStatus)
+          : const Value.absent(),
     );
-    await (update(messages)..where((t) => t.clientMsgId.equals(clientMsgId)))
-        .write(comp);
+    await (update(
+      messages,
+    )..where((t) => t.clientMsgId.equals(clientMsgId))).write(comp);
   }
 }
 

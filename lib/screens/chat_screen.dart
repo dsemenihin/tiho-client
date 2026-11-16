@@ -79,6 +79,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _focusNode = FocusNode(onKeyEvent: _onKeyEvent);
     _positionsListener.itemPositions.addListener(_onPositionsChanged);
     Future.microtask(_initialScroll);
+    Future.microtask(_refreshPresence);
+  }
+
+  /// Запрашиваем актуальный presence участников при открытии чата:
+  /// push-события могли быть пропущены, пока чат был закрыт
+  /// (PROTOCOL.md §3.2).
+  void _refreshPresence() {
+    final me = ref.read(clientIdProvider);
+    final members = (widget.membersJson ?? '')
+        .split(',')
+        .where((m) => m.isNotEmpty && m != me);
+    for (final m in members) {
+      ref.read(presenceProvider.notifier).refresh(m);
+    }
   }
 
   @override
@@ -92,7 +106,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final isEnter = event.logicalKey == LogicalKeyboardKey.enter ||
+    final isEnter =
+        event.logicalKey == LogicalKeyboardKey.enter ||
         event.logicalKey == LogicalKeyboardKey.numpadEnter;
     if (!isEnter) return KeyEventResult.ignored;
     if (HardwareKeyboard.instance.isShiftPressed) {
@@ -230,20 +245,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     Map<String, dynamic>? replyTo;
     final r = _replyTo;
     if (r != null) {
-      replyTo = {
-        'seq': r.seq,
-        'from': r.from,
-        'preview': _replyPreview(r),
-      };
+      replyTo = {'seq': r.seq, 'from': r.from, 'preview': _replyPreview(r)};
     }
     _controller.clear();
     _replyTo = null;
     _focusNode.requestFocus();
-    await ref.read(outboxProvider.notifier).send(
-          chatId: widget.chatId,
-          payload: text,
-          replyTo: replyTo,
-        );
+    await ref
+        .read(outboxProvider.notifier)
+        .send(chatId: widget.chatId, payload: text, replyTo: replyTo);
   }
 
   Future<void> _confirmClear(BuildContext context) async {
@@ -274,7 +283,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     await db.clearChatMessages(widget.chatId);
 
     if (_isDeepSeekChat()) {
-      ref.read(wsClientProvider).sendMsg(
+      ref
+          .read(wsClientProvider)
+          .sendMsg(
             chatId: widget.chatId,
             clientMsgId: const Uuid().v4(),
             payload: '/reset',
@@ -312,19 +323,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _readDebounce = Timer(const Duration(milliseconds: 300), () async {
       if (!mounted || _maxVisibleSeq <= 0) return;
       final seq = _maxVisibleSeq;
-      ref.read(wsClientProvider).sendRead(
-            chatId: widget.chatId,
-            upTo: seq,
-          );
+      ref.read(wsClientProvider).sendRead(chatId: widget.chatId, upTo: seq);
       final db = ref.read(databaseProvider);
       final myId = _myId();
       if (db != null && myId.isNotEmpty) {
-        await db.upsertReadHwm(ReadHwmCompanion.insert(
-          chatId: widget.chatId,
-          reader: myId,
-          upTo: seq,
-          readTs: Value(DateTime.now().millisecondsSinceEpoch),
-        ));
+        await db.upsertReadHwm(
+          ReadHwmCompanion.insert(
+            chatId: widget.chatId,
+            reader: myId,
+            upTo: seq,
+            readTs: Value(DateTime.now().millisecondsSinceEpoch),
+          ),
+        );
       }
     });
   }
@@ -333,9 +343,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (epochMs <= 0) return '';
     final dt = DateTime.fromMillisecondsSinceEpoch(epochMs);
     final now = DateTime.now();
-    final isToday = dt.year == now.year &&
-        dt.month == now.month &&
-        dt.day == now.day;
+    final isToday =
+        dt.year == now.year && dt.month == now.month && dt.day == now.day;
 
     String two(int n) => n.toString().padLeft(2, '0');
 
@@ -360,17 +369,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     var last = 0;
     for (final match in _urlRegex.allMatches(text)) {
       if (match.start > last) {
-        spans.add(TextSpan(
-          text: text.substring(last, match.start),
-          style: baseStyle,
-        ));
+        spans.add(
+          TextSpan(text: text.substring(last, match.start), style: baseStyle),
+        );
       }
       final url = match.group(0)!;
-      spans.add(TextSpan(
-        text: url,
-        style: linkStyle,
-        recognizer: _LinkRecognizer(url),
-      ));
+      spans.add(
+        TextSpan(text: url, style: linkStyle, recognizer: _LinkRecognizer(url)),
+      );
       last = match.end;
     }
     if (last < text.length) {
@@ -444,7 +450,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         return;
       }
       final size = await file.length();
-      await ref.read(outboxProvider.notifier).send(
+      await ref
+          .read(outboxProvider.notifier)
+          .send(
             chatId: widget.chatId,
             payload: '',
             media: {
@@ -577,9 +585,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: GestureDetector(
           onTap: () {
-            Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => ImageFullScreen(path: localPath),
-            ));
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => ImageFullScreen(path: localPath),
+              ),
+            );
           },
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 260),
@@ -729,8 +739,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             final myId = _myId();
             final opponent = chat.membersJson
                 .split(',')
-                .firstWhere((p) => p.isNotEmpty && p != myId,
-                    orElse: () => chat.chatId);
+                .firstWhere(
+                  (p) => p.isNotEmpty && p != myId,
+                  orElse: () => chat.chatId,
+                );
             return ListTile(
               leading: const Icon(Icons.chat),
               title: Text(opponent, style: const TextStyle(fontSize: 20)),
@@ -752,14 +764,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         media = jsonDecode(m.mediaJson!) as Map<String, dynamic>;
       } catch (_) {}
     }
-    await ref.read(outboxProvider.notifier).send(
+    await ref
+        .read(outboxProvider.notifier)
+        .send(
           chatId: targetChatId,
           payload: m.payload,
-          forwardedFrom: {
-            'chat_id': m.chatId,
-            'from': m.from,
-            'seq': m.seq,
-          },
+          forwardedFrom: {'chat_id': m.chatId, 'from': m.from, 'seq': m.seq},
           media: media,
           mediaLocalPath: m.mediaLocalPath,
         );
@@ -768,8 +778,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _showReactionSheet(Message m) async {
     final recent = ref.read(recentReactionsProvider);
     final myId = _myId();
-    final reactions = ref.read(reactionsProvider(widget.chatId)).value ??
-        const <Reaction>[];
+    final reactions =
+        ref.read(reactionsProvider(widget.chatId)).value ?? const <Reaction>[];
     String? current;
     for (final r in reactions) {
       if (r.seq == m.seq && r.userId == myId) {
@@ -828,8 +838,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  Widget _reactionButton(String emoji,
-      {required bool selected, required VoidCallback onTap}) {
+  Widget _reactionButton(
+    String emoji, {
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(20),
@@ -902,7 +915,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final originalMedia = original != null ? _parseMedia(original) : null;
     final originalMime = originalMedia?['mime'] as String? ?? '';
     final originalPath = original?.mediaLocalPath;
-    final showThumb = originalMime.startsWith('image/') &&
+    final showThumb =
+        originalMime.startsWith('image/') &&
         originalPath != null &&
         File(originalPath).existsSync();
 
@@ -912,9 +926,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         margin: const EdgeInsets.only(bottom: 8),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          border: Border(
-            left: BorderSide(color: color, width: 3),
-          ),
+          border: Border(left: BorderSide(color: color, width: 3)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -926,10 +938,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 child: SizedBox(
                   width: 48,
                   height: 48,
-                  child: Image.file(
-                    File(originalPath),
-                    fit: BoxFit.cover,
-                  ),
+                  child: Image.file(File(originalPath), fit: BoxFit.cover),
                 ),
               ),
               const SizedBox(width: 6),
@@ -970,9 +979,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        border: Border(
-          left: BorderSide(color: color, width: 3),
-        ),
+        border: Border(left: BorderSide(color: color, width: 3)),
       ),
       child: Text(
         'Переслано из $from',
@@ -1007,12 +1014,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
                 color: isDark
-                    ? (e.key == myEmoji
-                        ? _darkReactionOwn
-                        : _darkReactionOther)
+                    ? (e.key == myEmoji ? _darkReactionOwn : _darkReactionOther)
                     : (e.key == myEmoji
-                        ? Colors.blue.withValues(alpha: 0.2)
-                        : Colors.black12),
+                          ? Colors.blue.withValues(alpha: 0.2)
+                          : Colors.black12),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
                   color: e.key == myEmoji
@@ -1072,10 +1077,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(title, style: const TextStyle(fontSize: 28)),
-            if (online) ...[
-              const SizedBox(width: 6),
-              const OnlineDot(),
-            ],
+            if (online) ...[const SizedBox(width: 6), const OnlineDot()],
           ],
         ),
         actions: [
@@ -1110,8 +1112,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         final time = _formatTime(m.clientTs);
                         final reply = _parseReply(m);
                         final forwarded = _parseForwarded(m);
-                        final msgReactions =
-                            reactionsBySeq[m.seq] ?? const [];
+                        final msgReactions = reactionsBySeq[m.seq] ?? const [];
                         final hasMedia = m.mediaJson != null;
 
                         final content = Column(
@@ -1166,14 +1167,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
                         return GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onLongPress: () {
-                            final box =
-                                context.findRenderObject() as RenderBox?;
-                            final pos = box != null
-                                ? box.localToGlobal(Offset.zero)
-                                : Offset.zero;
-                            _showMessageMenu(context, m, pos);
-                          },
+                          // Меню открываем в точке нажатия (как правая кнопка мыши),
+                          // а не в левом верхнем углу экрана.
+                          onLongPressStart: (d) =>
+                              _showMessageMenu(context, m, d.globalPosition),
                           onSecondaryTapDown: (d) =>
                               _showMessageMenu(context, m, d.globalPosition),
                           child: Padding(
@@ -1204,8 +1201,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       backgroundColor: isDark
                           ? _darkMsgBg.withValues(alpha: 0.8)
                           : Colors.white.withValues(alpha: 0.8),
-                      foregroundColor:
-                          isDark ? _darkMsgText : Colors.black87,
+                      foregroundColor: isDark ? _darkMsgText : Colors.black87,
                       onPressed: () => _scrollToBottom(_messages.length),
                       child: const Icon(Icons.arrow_downward),
                     ),

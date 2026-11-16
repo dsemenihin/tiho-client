@@ -64,7 +64,7 @@ WebSocket — транспорт, offline-first: UI читает из БД, WS �
 
     flutter test
 
-(Сейчас — smoke-тест логина; расширяется по мере роста.)
+Сейчас — smoke-тест логина (`test/widget_test.dart`); расширяется по мере роста.
 
 ## Структура
 
@@ -79,12 +79,20 @@ WebSocket — транспорт, offline-first: UI читает из БД, WS �
     │   ├── data_providers.dart    — database, secureStorage, wsClient, clientId
     │   ├── auth_provider.dart     — логин, обработка всех кадров, реконнект
     │   ├── messages_provider.dart — StreamProvider из Drift
-    │   └── outbox_provider.dart   — отправка, resendAll после реконнекта
+    │   ├── outbox_provider.dart   — отправка, resendAll после реконнекта
+    │   ├── reactions_provider.dart — реакции (одна на пользователя)
+    │   ├── presence_provider.dart — онлайн-статусы участников
+    │   ├── theme_provider.dart    — тёмная/светлая тема
+    │   └── font_scale_provider.dart — размер шрифта (мелкий/обычный/крупный)
     ├── screens/
     │   ├── login_screen.dart      — ввод токена
     │   ├── chat_list_screen.dart  — список чатов (имя оппонента)
-    │   └── chat_screen.dart       — сообщения, отправка, read по видимости
-    └── (models/ — задел)
+    │   ├── chat_screen.dart       — сообщения, отправка, reply/forward, реакции, медиа
+    │   ├── settings_screen.dart   — тема, размер шрифта
+    │   ├── image_full_screen.dart — полноэкранный просмотр фото
+    │   └── video_bubble.dart      — воспроизведение видео (chewie/video_player)
+    └── services/
+        └── media_service.dart     — HTTP upload/download медиа
 
 ## Что реализовано
 
@@ -99,9 +107,14 @@ WebSocket — транспорт, offline-first: UI читает из БД, WS �
 - Время в сообщениях (`hh:mm` сегодня, `YYYY-MM-DD hh:mm` иначе).
 - Фокус остаётся в поле после отправки; Shift+Enter — новая строка.
 - Заголовок окна = `Messenger — <clientId>`, сохранение размера окна.
+- Reply: ответ на сообщение с превью исходного.
+- Forward: пересылка в другой чат, блок «Переслано из …».
+- Реакции: эмодзи-пикер, одна реакция на пользователя на сообщение.
+- Медиа: отправка фото/видео/файлов, upload/download, полноэкранный просмотр.
+- Presence: онлайн-статусы участников (`presence_query`).
+- Настройки: тёмная тема, размер шрифта (мелкий/обычный/крупный).
 
 ## Что дальше
 
 - E2E-шифрование текста (`enc:"aesgcm-v1"`, TOFU + X25519 + AES-GCM).
-- Медиа (E2E-blob + HTTP upload/download).
 - Группы (сервер уже заложил `chat_id`/`members`).

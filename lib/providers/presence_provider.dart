@@ -29,7 +29,16 @@ class PresenceNotifier extends Notifier<Map<String, bool>> {
   }
 
   bool isOnline(String clientId) => state[clientId] ?? false;
+
+  /// Запрашивает актуальный статус участника у сервера (PROTOCOL.md §3.2).
+  /// Ответ придёт обычным кадром `presence` и обновит state.
+  /// Нужно при открытии чата: push-события могли быть пропущены,
+  /// пока чат был закрыт.
+  void refresh(String clientId) {
+    ref.read(wsClientProvider).sendPresenceQuery(clientId: clientId);
+  }
 }
 
-final presenceProvider =
-    NotifierProvider<PresenceNotifier, Map<String, bool>>(PresenceNotifier.new);
+final presenceProvider = NotifierProvider<PresenceNotifier, Map<String, bool>>(
+  PresenceNotifier.new,
+);
