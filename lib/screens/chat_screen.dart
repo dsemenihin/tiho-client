@@ -9,7 +9,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
@@ -24,6 +23,8 @@ import '../providers/outbox_provider.dart';
 import '../providers/presence_provider.dart';
 import '../providers/reactions_provider.dart';
 import '../services/media_service.dart';
+import '../services/open_external.dart';
+import '../services/video_thumb.dart';
 import 'chat_list_screen.dart' show OnlineDot, chatsProvider;
 import 'image_full_screen.dart';
 import 'video_bubble.dart';
@@ -450,6 +451,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         return;
       }
       final size = await file.length();
+      // Для своего видео готовим превью заранее.
+      if (mime.startsWith('video/')) {
+        unawaited(ensureVideoThumb(file.path));
+      }
       await ref
           .read(outboxProvider.notifier)
           .send(
@@ -505,6 +510,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       mediaLocalPath: path,
       mediaStatus: 'downloaded',
     );
+    // Для видео сразу готовим превью (не блокируя UI).
+    if (mime.startsWith('video/')) {
+      unawaited(ensureVideoThumb(path));
+    }
   }
 
   Widget _mediaBubble(Message m, bool isDark) {
@@ -616,14 +625,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       return VideoBubble(path: localPath);
     }
 
-    // Документ — имя файла + открыть через open_filex
+    // Документ — имя файла + открыть системным приложением
     return InkWell(
-      onTap: () async {
-        final result = await OpenFilex.open(localPath);
-        if (result.type != ResultType.done) {
-          debugPrint('OpenFilex error: ${result.message}');
-        }
-      },
+      onTap: () => openExternal(localPath),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(
@@ -910,15 +914,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final seq = (reply['seq'] as int?) ?? 0;
     final color = isDark ? _darkTime : Colors.black54;
 
-    // Для reply на картинку — квадратное мини-превью (48×48).
+    // Для reply на картинку/видео — квадратное мини-превью (48×48).
     final original = _findOriginal(seq);
     final originalMedia = original != null ? _parseMedia(original) : null;
     final originalMime = originalMedia?['mime'] as String? ?? '';
     final originalPath = original?.mediaLocalPath;
+    final isVideo = originalMime.startsWith('video/');
+    // Для видео берём сгенерированный thumb (если уже есть).
+    final thumbPath = isVideo && originalPath != null
+        ? thumbPathFor(originalPath)
+        : originalPath;
     final showThumb =
-        originalMime.startsWith('image/') &&
-        originalPath != null &&
-        File(originalPath).existsSync();
+        (originalMime.startsWith('image/') || isVideo) &&
+        thumbPath != null &&
+        File(thumbPath).existsSync();
 
     return GestureDetector(
       onTap: seq > 0 ? () => onTap(seq) : null,
@@ -938,7 +947,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 child: SizedBox(
                   width: 48,
                   height: 48,
-                  child: Image.file(File(originalPath), fit: BoxFit.cover),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.file(File(thumbPath), fit: BoxFit.cover),
+                      // Для видео — иконка play поверх кадра.
+                      if (isVideo)
+                        const Center(
+                          child: Icon(
+                            Icons.play_circle_fill,
+                            size: 24,
+                            color: Colors.white70,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(width: 6),

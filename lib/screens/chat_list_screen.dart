@@ -8,6 +8,7 @@ import '../data/database.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
 import '../providers/presence_provider.dart';
+import '../services/video_thumb.dart';
 import 'chat_screen.dart';
 import 'settings_screen.dart';
 
@@ -199,16 +200,46 @@ class ChatListScreen extends ConsumerWidget {
       );
     }
 
-    // Видео — иконка + имя файла
+    // Видео — мини-превью 20×20 (если кадр уже сгенерирован) + текст
     if (mime.startsWith('video/')) {
+      final thumb = localPath != null ? thumbPathFor(localPath) : null;
+      final hasThumb =
+          thumb != null && File(thumb).existsSync();
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.videocam, size: 20, color: style.color),
+          if (hasThumb)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.file(
+                      File(thumb),
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stack) =>
+                          Icon(Icons.videocam, size: 20, color: style.color),
+                    ),
+                    const Center(
+                      child: Icon(
+                        Icons.play_circle_fill,
+                        size: 12,
+                        color: Colors.white70,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            Icon(Icons.videocam, size: 20, color: style.color),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              name,
+              hasThumb ? 'Видео' : name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: style,

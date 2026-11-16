@@ -38,10 +38,19 @@ dependencies:
   image_picker: ^1.2.4
   video_player: ^2.14.1
   chewie: ^1.13.1
+  # Нужен для доступа к PlayerNotifier в кастомных контролах Chewie.
+  provider: ^6.1.2
+  # Превью видео на Android/iOS (на Linux не регистрируется, там ffmpeg)
+  video_thumbnail: ^0.5.6
   http: ^1.6.0
   file_selector: ^1.1.0
   sqlite3: ^3.9.1
   open_filex: ^5.0.0
+# Локальная копия video_thumbnail с патчем под AGP 9 (убран jcenter).
+dependency_overrides:
+  video_thumbnail:
+    path: third_party/video_thumbnail
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

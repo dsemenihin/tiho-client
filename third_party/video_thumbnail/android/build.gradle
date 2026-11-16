@@ -1,0 +1,30 @@
+group 'xyz.justsoft.video_thumbnail'
+version '1.0-SNAPSHOT'
+
+// Локальная копия пакета video_thumbnail 0.5.6.
+// Патч: убран устаревший jcenter() и buildscript с AGP 4.1.0 —
+// они несовместимы с AGP 9 (используется AGP проекта).
+
+rootProject.allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+apply plugin: 'com.android.library'
+
+android {
+    // Патч: 33 → 36, иначе checkDebugAarMetadata падает
+    // (androidx-зависимости требуют compileSdk 34+).
+    compileSdkVersion 36
+    namespace 'xyz.justsoft.video_thumbnail'
+
+    defaultConfig {
+        minSdkVersion 16
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+    lintOptions {
+        disable 'InvalidPackage'
+    }
+}
