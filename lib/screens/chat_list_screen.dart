@@ -7,7 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/database.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
+import '../providers/notifications_provider.dart';
 import '../providers/presence_provider.dart';
+import '../providers/unread_provider.dart';
 import '../services/video_thumb.dart';
 import 'chat_screen.dart';
 import 'settings_screen.dart';
@@ -35,15 +37,57 @@ const _darkBg = Color(0xFF282E33);
 const _darkName = Color(0xFFF5F5F5);
 const _darkPreview = Color(0xFF7A808A);
 
-class ChatListScreen extends ConsumerWidget {
+class ChatListScreen extends ConsumerStatefulWidget {
   const ChatListScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ChatListScreen> createState() => _ChatListScreenState();
+}
+
+class _ChatListScreenState extends ConsumerState<ChatListScreen>
+    with RouteAware {
+  ModalRoute<void>? _route;
+  bool _routeSubscribed = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Подписываемся на наблюдатель роутов: при возврате из чата нужно
+    // пересчитать счётчики непрочитанных по БД.
+    final route = ModalRoute.of(context);
+    if (route is ModalRoute<void> && route != _route) {
+      if (_routeSubscribed) routeObserver.unsubscribe(this);
+      _route = route;
+      routeObserver.subscribe(this, route);
+      _routeSubscribed = true;
+    }
+  }
+
+  @override
+  void didPopNext() {
+    // Вернулись из чата — пересчитываем счётчики одним SQL.
+    Future.microtask(() {
+      if (!mounted) return;
+      ref.read(unreadProvider.notifier).recount();
+    });
+  }
+
+  @override
+  void dispose() {
+    if (_routeSubscribed) {
+      routeObserver.unsubscribe(this);
+      _routeSubscribed = false;
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final chats = ref.watch(chatsProvider);
     final lastMessages = ref.watch(lastMessagesProvider).value ?? const {};
     final presence = ref.watch(presenceProvider);
+    final unreadCounts = ref.watch(unreadProvider);
     final myId = switch (ref.watch(authProvider).value) {
       AuthAuthenticated(:final clientId) => clientId,
       _ => '?',
@@ -132,6 +176,11 @@ class ChatListScreen extends ConsumerWidget {
                   ),
                   isDark,
                 ),
+                trailing: _buildTrailing(
+                  lastMsg,
+                  unreadCounts[chat.chatId] ?? 0,
+                  isDark,
+                ),
                 onTap: () {
                   Navigator.of(context).push(MaterialPageRoute(
                     builder: (_) => ChatScreen(
@@ -147,6 +196,62 @@ class ChatListScreen extends ConsumerWidget {
           );
         },
       ),
+    );
+  }
+
+  /// Правая колонка: время последнего сообщения сверху,
+  /// кружок с числом непрочитанных снизу (как в Телеграме).
+  Widget _buildTrailing(Message? m, int unread, bool isDark) {
+    final timeText = m == null ? '' : formatChatTime(m.clientTs);
+    final timeStyle = TextStyle(
+      fontSize: 14,
+      color: isDark ? _darkPreview : Colors.black54,
+    );
+
+    // Высота строки ListTile ограничена, поэтому колонку сжимаем по
+    // содержимому (mainAxisSize.min) и не даём ей переполниться.
+    // Место под кружок резервируем ВСЕГДА (даже когда непрочитанных нет),
+    // иначе при появлении бейджа время прыгает вверх.
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        if (timeText.isNotEmpty)
+          Text(
+            timeText,
+            style: timeStyle,
+            maxLines: 1,
+            overflow: TextOverflow.clip,
+          ),
+        const SizedBox(height: 2),
+        // Кружок с числом непрочитанных. Размер фиксирован, чтобы
+        // при однозначном числе форма оставалась круглой.
+        SizedBox(
+          width: 22,
+          height: 22,
+          child: unread > 0
+              ? Container(
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF40E6C5) : Colors.blue,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    unread > 99 ? '99+' : '$unread',
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: unread > 99 ? 10 : 13,
+                      height: 1.0,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.black : Colors.white,
+                    ),
+                  ),
+                )
+              : null,
+        ),
+      ],
     );
   }
 
@@ -283,6 +388,32 @@ String _mediaDisplayName(Map<String, dynamic> media) {
   final mime = media['mime'];
   if (mime is String && mime.isNotEmpty) return mime;
   return 'файл';
+}
+
+/// Время последнего сообщения: `hh:mm`, если сегодня,
+/// «вчера», если вчера, иначе `YYYY-MM-DD`.
+String formatChatTime(int clientTs) {
+  if (clientTs <= 0) return '';
+  final dt = DateTime.fromMillisecondsSinceEpoch(clientTs).toLocal();
+  final now = DateTime.now();
+  final sameDay =
+      dt.year == now.year && dt.month == now.month && dt.day == now.day;
+  if (sameDay) {
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
+  }
+  // Вчерашний день: сравниваем календарные даты (без учёта времени),
+  // чтобы переход через полночь и переходы на летнее время не мешали.
+  final today = DateTime(now.year, now.month, now.day);
+  final thatDay = DateTime(dt.year, dt.month, dt.day);
+  if (today.difference(thatDay).inDays == 1) {
+    return 'вчера';
+  }
+  final y = dt.year.toString().padLeft(4, '0');
+  final mo = dt.month.toString().padLeft(2, '0');
+  final d = dt.day.toString().padLeft(2, '0');
+  return '$y-$mo-$d';
 }
 
 String opponentId(Chat chat, String myId) {

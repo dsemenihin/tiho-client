@@ -211,6 +211,33 @@ class AppDatabase extends _$AppDatabase {
     return (select(readHwm)..where((t) => t.chatId.equals(chatId))).watch();
   }
 
+  /// Количество непрочитанных сообщений по каждому чату.
+  ///
+  /// Непрочитанное — чужое сообщение (`from != myId`) с `seq` больше моего
+  /// `read_hwm.up_to` в этом чате. Считаем одним запросом с GROUP BY:
+  /// вызывается при входе в список чатов и при возврате из чата.
+  Future<Map<String, int>> unreadCounts(String myId) async {
+    final rows = await customSelect(
+      '''
+      SELECT m.chat_id AS chat_id, COUNT(*) AS cnt
+      FROM messages m
+      LEFT JOIN read_hwm h
+        ON h.chat_id = m.chat_id AND h.reader = ?
+      WHERE m."from" != ?
+        AND m.seq > COALESCE(h.up_to, 0)
+      GROUP BY m.chat_id
+      ''',
+      variables: [Variable.withString(myId), Variable.withString(myId)],
+      readsFrom: {messages, readHwm},
+    ).get();
+
+    final out = <String, int>{};
+    for (final row in rows) {
+      out[row.read<String>('chat_id')] = row.read<int>('cnt');
+    }
+    return out;
+  }
+
   // ---------- Reactions ----------
 
   Future<void> upsertReaction({
