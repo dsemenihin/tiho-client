@@ -4,9 +4,12 @@ import 'package:window_manager/window_manager.dart';
 
 import 'providers/auth_provider.dart';
 import 'providers/font_scale_provider.dart';
+import 'providers/notifications_provider.dart';
 import 'providers/theme_provider.dart';
 import 'screens/chat_list_screen.dart';
+import 'screens/chat_screen.dart';
 import 'screens/login_screen.dart';
+import 'widgets/in_app_banner.dart';
 import 'window_state.dart';
 
 void main() async {
@@ -46,6 +49,10 @@ class MessengerApp extends ConsumerWidget {
 
     return MaterialApp(
       title: title,
+      // Ключ нужен, чтобы показывать баннер в Overlay поверх всех роутов.
+      navigatorKey: navigatorKey,
+      // Наблюдатель роутов: ChatScreen по нему понимает, виден он или перекрыт.
+      navigatorObservers: [routeObserver],
       themeMode: themeMode,
       theme: _lightTheme(),
       darkTheme: _darkTheme(),
@@ -85,6 +92,13 @@ class _Root extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authProvider);
 
+    // Баннер рисуем в Overlay навигатора: `_Root` — это `home` MaterialApp,
+    // а ChatScreen открывается через Navigator.push и перекрывает его целиком.
+    // Поэтому Stack внутри `_Root` баннер поверх чата показать не может.
+    ref.listen<BannerData?>(notificationProvider, (prev, next) {
+      _BannerOverlay.instance.show(next);
+    });
+
     return auth.when(
       loading: () => const Scaffold(
         body: Center(child: CircularProgressIndicator()),
@@ -95,5 +109,56 @@ class _Root extends ConsumerWidget {
         AuthUnauthenticated() => const LoginScreen(),
       },
     );
+  }
+}
+
+/// Показывает баннер в Overlay навигатора (поверх всех роутов).
+class _BannerOverlay {
+  _BannerOverlay._();
+
+  static final _BannerOverlay instance = _BannerOverlay._();
+
+  OverlayEntry? _entry;
+
+  void show(BannerData? data) {
+    final overlay = navigatorKey.currentState?.overlay;
+    if (overlay == null) return;
+
+    // Баннер скрыли (таймер или тап) — убираем запись из Overlay.
+    if (data == null) {
+      _entry?.remove();
+      _entry = null;
+      return;
+    }
+
+    // Баннер уже висит — просто обновляем содержимое.
+    if (_entry != null) {
+      _entry!.markNeedsBuild();
+      return;
+    }
+
+    _entry = OverlayEntry(
+      builder: (_) => Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        child: SafeArea(
+          bottom: false,
+          child: InAppBanner(
+            data: data,
+            onTap: () {
+              // Открываем чат поверх текущего экрана и скрываем баннер.
+              _BannerOverlay.instance.show(null);
+              navigatorKey.currentState?.push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ChatScreen(chatId: data.chatId),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    overlay.insert(_entry!);
   }
 }

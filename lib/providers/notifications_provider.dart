@@ -1,0 +1,167 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'data_providers.dart';
+
+const String _kNotificationsKey = 'in_app_notifications';
+
+/// Ключ навигатора: нужен, чтобы показать баннер в Overlay поверх всех роутов.
+/// `_Root` лежит под стеком Navigator, поэтому рисовать баннер там бесполезно.
+final navigatorKey = GlobalKey<NavigatorState>();
+
+/// Наблюдатель роутов: `ChatScreen` по нему понимает, виден он сейчас или
+/// перекрыт другим экраном (например, чатом, открытым по баннеру).
+final routeObserver = RouteObserver<ModalRoute<void>>();
+
+/// Чат, который открыт на экране прямо сейчас (null — мы не в чате).
+/// Ставит `ChatScreen` в `initState`, сбрасывает в `dispose`.
+class ActiveChatIdNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void set(String? chatId) => state = chatId;
+}
+
+final activeChatIdProvider =
+    NotifierProvider<ActiveChatIdNotifier, String?>(ActiveChatIdNotifier.new);
+
+/// Включены ли in-app уведомления (переключатель в настройках).
+class NotificationsEnabledNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    // Асинхронная загрузка из prefs — обновит state после.
+    _load();
+    return true;
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      state = prefs.getBool(_kNotificationsKey) ?? true;
+    } catch (_) {}
+  }
+
+  Future<void> set(bool enabled) async {
+    state = enabled;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kNotificationsKey, enabled);
+    } catch (_) {}
+  }
+}
+
+final notificationsEnabledProvider =
+    NotifierProvider<NotificationsEnabledNotifier, bool>(
+      NotificationsEnabledNotifier.new,
+    );
+
+/// Данные баннера: из какого чата пришло сообщение и что показать.
+class BannerData {
+  const BannerData({
+    required this.chatId,
+    required this.from,
+    required this.text,
+  });
+
+  final String chatId;
+  final String from;
+  final String text;
+}
+
+/// Слушает WS-кадры `msg` и решает, показывать ли баннер.
+///
+/// Правила (согласованы с пользователем):
+/// - баннер только внутри чата (в списке чатов и настройках — не показываем
+///   и не копим);
+/// - свои сообщения и сообщения из открытого чата игнорируем;
+/// - баннер висит 3 секунды, таймер при новых сообщениях НЕ перезапускается;
+/// - `read` на сервер не отправляем — баннер чисто визуальный.
+class NotificationNotifier extends Notifier<BannerData?> {
+  StreamSubscription<Map<String, dynamic>>? _sub;
+  Timer? _hideTimer;
+
+  /// Длительность показа баннера.
+  static const Duration showDuration = Duration(seconds: 3);
+
+  @override
+  BannerData? build() {
+    final ws = ref.watch(wsClientProvider);
+    _sub = ws.frames.listen(_onFrame);
+    // Провайдер ленивый: пока его никто не слушает, он не создаётся.
+    // Держим его живым, чтобы баннеры работали и без подписчиков в UI.
+    ref.keepAlive();
+    ref.onDispose(() {
+      _sub?.cancel();
+      _hideTimer?.cancel();
+    });
+    return null;
+  }
+
+  void _onFrame(Map<String, dynamic> frame) {
+    if (frame['type'] != 'msg') return;
+    if (!ref.read(notificationsEnabledProvider)) return;
+
+    // Баннер показываем только когда открыт какой-то чат.
+    final activeChatId = ref.read(activeChatIdProvider);
+    if (activeChatId == null) return;
+
+    final chatId = frame['chat_id'] as String?;
+    if (chatId == null) return;
+
+    // Сообщение из открытого чата — пользователь и так его видит.
+    if (chatId == activeChatId) return;
+
+    final from = (frame['from'] as String?) ?? '?';
+    // Свои сообщения не уведомляем.
+    final me = ref.read(clientIdProvider);
+    if (me != null && from == me) return;
+
+    final text = _describe(frame);
+    if (text == null) return;
+
+    state = BannerData(chatId: chatId, from: from, text: text);
+
+    // Таймер не перезапускаем: если баннер уже висит — он скроется
+    // в изначально отведённое время.
+    _hideTimer ??= Timer(showDuration, () {
+      _hideTimer = null;
+      state = null;
+    });
+  }
+
+  /// Текст для баннера: для медиа — тип, иначе обрезанный payload.
+  String? _describe(Map<String, dynamic> frame) {
+    final media = frame['media'];
+    if (media is Map) {
+      final mime = (media['mime'] as String?) ?? '';
+      if (mime.startsWith('image/')) return '📷 Фото';
+      if (mime.startsWith('video/')) return '🎬 Видео';
+      return '📎 Файл';
+    }
+    final payload = (frame['payload'] as String?) ?? '';
+    final text = _shorten(payload);
+    return text.isEmpty ? null : text;
+  }
+
+  /// Обрезает текст до 60 символов, убирая переводы строк.
+  String _shorten(String s) {
+    var t = s.trim().replaceAll(RegExp(r'[\r\n]+'), ' ');
+    if (t.length > 60) t = '${t.substring(0, 60)}...';
+    return t;
+  }
+
+  /// Скрыть баннер вручную (например, по тапу).
+  void dismiss() {
+    _hideTimer?.cancel();
+    _hideTimer = null;
+    state = null;
+  }
+}
+
+final notificationProvider =
+    NotifierProvider<NotificationNotifier, BannerData?>(
+      NotificationNotifier.new,
+    );

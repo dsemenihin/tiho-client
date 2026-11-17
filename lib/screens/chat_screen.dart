@@ -20,6 +20,7 @@ import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
 import '../providers/link_preview_provider.dart';
 import '../providers/messages_provider.dart';
+import '../providers/notifications_provider.dart';
 import '../providers/outbox_provider.dart';
 import '../providers/presence_provider.dart';
 import '../providers/reactions_provider.dart';
@@ -60,9 +61,13 @@ class ChatScreen extends ConsumerStatefulWidget {
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends ConsumerState<ChatScreen> {
+class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
   final _controller = TextEditingController();
   late final FocusNode _focusNode;
+
+  /// Роут этого экрана: нужен для подписки на `routeObserver`.
+  ModalRoute<void>? _route;
+  bool _routeSubscribed = false;
 
   final ItemScrollController _scrollController = ItemScrollController();
   final ItemPositionsListener _positionsListener =
@@ -101,10 +106,64 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     Future.microtask(_refreshPresence);
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Подписываемся на наблюдатель роутов: он сообщит, когда этот экран
+    // перекрыт другим (например, чатом, открытым по баннеру) и когда снова
+    // стал видимым после возврата «назад».
+    final route = ModalRoute.of(context);
+    if (route is ModalRoute<void> && route != _route) {
+      if (_routeSubscribed) routeObserver.unsubscribe(this);
+      _route = route;
+      routeObserver.subscribe(this, route);
+      _routeSubscribed = true;
+    }
+  }
+
+  /// Экран стал видимым (первый показ или возврат «назад» с другого экрана).
+  ///
+  /// Менять провайдер из `didPush`/`didChangeDependencies` нельзя — в этот
+  /// момент дерево ещё строится (Riverpod бросит «Tried to modify a provider
+  /// while the widget tree was building»). Поэтому откладываем на микрозадачу.
+  void _markActive() {
+    final chatId = widget.chatId;
+    Future.microtask(() {
+      if (!mounted) return;
+      ref.read(activeChatIdProvider.notifier).set(chatId);
+    });
+  }
+
+  /// Экран перекрыт другим роутом — баннеры снова разрешены.
+  void _markInactive() {
+    final chatId = widget.chatId;
+    Future.microtask(() {
+      if (!mounted) return;
+      if (ref.read(activeChatIdProvider) == chatId) {
+        ref.read(activeChatIdProvider.notifier).set(null);
+      }
+    });
+  }
+
+  @override
+  void didPush() => _markActive();
+
+  @override
+  void didPopNext() => _markActive();
+
+  @override
+  void didPushNext() => _markInactive();
+
+  @override
+  void didPop() => _markInactive();
+
   /// Запрашиваем актуальный presence участников при открытии чата:
   /// push-события могли быть пропущены, пока чат был закрыт
   /// (PROTOCOL.md §3.2).
   void _refreshPresence() {
+    // Экран мог быть закрыт до выполнения микрозадачи — тогда `ref` уже
+    // невалиден («Looking up a deactivated widget's ancestor is unsafe»).
+    if (!mounted) return;
     final me = ref.read(clientIdProvider);
     final members = (widget.membersJson ?? '')
         .split(',')
@@ -120,6 +179,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _positionsListener.itemPositions.removeListener(_onPositionsChanged);
     _controller.dispose();
     _focusNode.dispose();
+    if (_routeSubscribed) {
+      routeObserver.unsubscribe(this);
+      _routeSubscribed = false;
+    }
+    // Сбрасываем «открытый чат» только если активным был именно этот экран:
+    // при возврате «назад» с чата, открытого по баннеру, тот экран не должен
+    // обнулять activeChatId видимого под ним чата.
+    _markInactive();
     super.dispose();
   }
 

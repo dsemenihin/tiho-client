@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/font_scale_provider.dart';
 import '../providers/link_preview_provider.dart';
+import '../providers/notifications_provider.dart';
 import '../providers/theme_provider.dart';
 import '../services/link_preview_store.dart';
 
@@ -14,6 +15,7 @@ class SettingsScreen extends ConsumerWidget {
     final theme = ref.watch(themeProvider);
     final isDark = theme == ThemeMode.dark;
     final fontScale = ref.watch(fontScaleProvider);
+    final notificationsOn = ref.watch(notificationsEnabledProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -25,6 +27,19 @@ class SettingsScreen extends ConsumerWidget {
             title: const Text('Тёмная тема', style: TextStyle(fontSize: 28)),
             value: isDark,
             onChanged: (v) => ref.read(themeProvider.notifier).setDark(v),
+          ),
+          SwitchListTile(
+            title: const Text(
+              'Уведомления в приложении',
+              style: TextStyle(fontSize: 28),
+            ),
+            subtitle: const Text(
+              'Баннер о новом сообщении в другом чате',
+              style: TextStyle(fontSize: 16),
+            ),
+            value: notificationsOn,
+            onChanged: (v) =>
+                ref.read(notificationsEnabledProvider.notifier).set(v),
           ),
           const Divider(),
           const Padding(
