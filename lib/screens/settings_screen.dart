@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/font_scale_provider.dart';
+import '../providers/link_preview_provider.dart';
 import '../providers/theme_provider.dart';
+import '../services/link_preview_store.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -43,8 +45,173 @@ class SettingsScreen extends ConsumerWidget {
               },
             ),
           ),
+          const Divider(),
+          const _LinkPreviewSection(),
         ],
       ),
+    );
+  }
+}
+
+/// Раздел «Превью ссылок»: белый список доменов, режим «все домены»,
+/// очистка кэша превью.
+class _LinkPreviewSection extends ConsumerStatefulWidget {
+  const _LinkPreviewSection();
+
+  @override
+  ConsumerState<_LinkPreviewSection> createState() =>
+      _LinkPreviewSectionState();
+}
+
+class _LinkPreviewSectionState extends ConsumerState<_LinkPreviewSection> {
+  final _input = TextEditingController();
+  LinkPreviewStore? _store;
+  List<String> _domains = const [];
+  bool _allowAll = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  /// Подтягиваем хранилище и текущее состояние списка.
+  Future<void> _load() async {
+    final store = await ref.read(linkPreviewStoreProvider.future);
+    if (!mounted) return;
+    setState(() {
+      _store = store;
+      _domains = store.domains();
+      _allowAll = store.allowAll;
+    });
+  }
+
+  Future<void> _add() async {
+    final store = _store;
+    if (store == null) return;
+    final text = _input.text;
+    if (LinkPreviewStore.normalizeDomain(text).isEmpty) return;
+    await store.addDomain(text);
+    _input.clear();
+    if (!mounted) return;
+    setState(() => _domains = store.domains());
+  }
+
+  Future<void> _remove(String domain) async {
+    final store = _store;
+    if (store == null) return;
+    // Превью при удалении домена НЕ трогаем — они остаются в кэше.
+    await store.removeDomain(domain);
+    if (!mounted) return;
+    setState(() => _domains = store.domains());
+  }
+
+  Future<void> _toggleAllowAll(bool value) async {
+    final store = _store;
+    if (store == null) return;
+    await store.setAllowAll(value);
+    if (!mounted) return;
+    setState(() => _allowAll = value);
+  }
+
+  Future<void> _clearCache() async {
+    final store = _store;
+    if (store == null) return;
+    await store.clearCache();
+    try {
+      final svc = await ref.read(linkPreviewServiceProvider.future);
+      await svc.clearImages();
+    } catch (_) {
+      // Не критично.
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Кэш превью очищен')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Text('Превью ссылок', style: TextStyle(fontSize: 28)),
+        ),
+        SwitchListTile(
+          title: const Text(
+            'Разрешить все домены',
+            style: TextStyle(fontSize: 22),
+          ),
+          subtitle: const Text(
+            'Превью грузятся для любых ссылок, без белого списка',
+            style: TextStyle(fontSize: 16),
+          ),
+          value: _allowAll,
+          onChanged: _store == null ? null : _toggleAllowAll,
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _input,
+                  enabled: _store != null && !_allowAll,
+                  decoration: const InputDecoration(
+                    labelText: 'Домен',
+                    hintText: 'example.com',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  onSubmitted: (_) => _add(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: _store == null || _allowAll ? null : _add,
+                child: const Text('Добавить'),
+              ),
+            ],
+          ),
+        ),
+        if (_domains.isEmpty)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Text(
+              'Список пуст — превью показываются только после включения '
+              'домена в сообщении.',
+              style: TextStyle(fontSize: 16),
+            ),
+          )
+        else
+          for (final d in _domains)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.public, size: 20),
+              title: Text(d, style: const TextStyle(fontSize: 20)),
+              trailing: IconButton(
+                icon: const Icon(Icons.close, size: 20),
+                tooltip: 'Убрать из списка',
+                onPressed: _allowAll ? null : () => _remove(d),
+              ),
+            ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: OutlinedButton.icon(
+            onPressed: _store == null ? null : _clearCache,
+            icon: const Icon(Icons.delete_sweep_outlined),
+            label: const Text('Очистить кэш превью'),
+          ),
+        ),
+      ],
     );
   }
 }

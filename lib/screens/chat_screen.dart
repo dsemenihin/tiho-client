@@ -18,13 +18,16 @@ import 'package:uuid/uuid.dart';
 import '../data/database.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
+import '../providers/link_preview_provider.dart';
 import '../providers/messages_provider.dart';
 import '../providers/outbox_provider.dart';
 import '../providers/presence_provider.dart';
 import '../providers/reactions_provider.dart';
+import '../services/link_preview_store.dart';
 import '../services/media_service.dart';
 import '../services/open_external.dart';
 import '../services/video_thumb.dart';
+import '../widgets/link_preview_card.dart';
 import 'chat_list_screen.dart' show OnlineDot, chatsProvider;
 import 'image_full_screen.dart';
 import 'video_bubble.dart';
@@ -73,6 +76,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Message? _replyTo;
   bool _uploading = false;
   bool _showScrollDown = false;
+
+  /// Кэш превью ссылок для этого экрана: url -> превью (или null).
+  final Map<String, LinkPreview?> _previews = {};
+
+  /// URL, для которых загрузка уже запущена (чтобы не дублировать запросы).
+  final Set<String> _previewLoading = {};
+
+  /// URL, для которых пользователь явно попросил превью (клик по промпту)
+  /// либо которые пришли в чат уже при открытом экране.
+  /// Старые сообщения проактивно не грузим — только по клику.
+  final Set<String> _previewRequested = {};
+
+  /// Максимальный seq на момент открытия чата: всё, что больше, — «новые»
+  /// сообщения, для них превью грузим сразу.
+  int _openedAtSeq = -1;
 
   @override
   void initState() {
@@ -385,6 +403,159 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
 
     return Text.rich(TextSpan(children: spans));
+  }
+
+  // ---------- Превью ссылок ----------
+
+  /// Первая ссылка в тексте сообщения (или null).
+  String? _firstUrl(String text) {
+    final m = _urlRegex.firstMatch(text);
+    return m?.group(0);
+  }
+
+  /// Запускает загрузку превью для ссылки, если ещё не запускали.
+  /// Результат кладём в `_previews` и перерисовываем экран.
+  Future<void> _ensurePreview(String url) async {
+    if (_previews.containsKey(url) || _previewLoading.contains(url)) return;
+    _previewLoading.add(url);
+    try {
+      final svc = await ref.read(linkPreviewServiceProvider.future);
+      final preview = await svc.fetch(url);
+      if (!mounted) return;
+      setState(() => _previews[url] = preview);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _previews[url] = null);
+    } finally {
+      _previewLoading.remove(url);
+    }
+  }
+
+  /// Карточка превью под текстом сообщения (или пусто).
+  Widget _previewBlock(String text, bool isDark) {
+    final url = _firstUrl(text);
+    if (url == null) return const SizedBox.shrink();
+
+    final host = Uri.tryParse(url)?.host ?? '';
+    if (host.isEmpty) return const SizedBox.shrink();
+
+    // Домен не в белом списке — предлагаем включить превью.
+    // Пока настройки не прочитаны (store == null), превью не грузим.
+    final store = ref.read(linkPreviewStoreProvider).value;
+    final allowed = store != null && store.isAllowed(host);
+
+    // Превью уже в бессрочном кэше — показываем сразу, без промпта
+    // (например, после повторного входа в чат). В сеть не идём.
+    final cached = store?.get(url);
+    if (cached != null) {
+      _previews[url] = cached;
+      return LinkPreviewCard(
+        preview: cached,
+        isDark: isDark,
+        onDismiss: () => _dismissPreview(url),
+      );
+    }
+
+    // Домен разрешён, но для этой ссылки превью ещё не запрашивали
+    // (старое сообщение) — проактивно в сеть не идём, ждём клика.
+    if (!allowed || !_previewRequested.contains(url)) {
+      return LinkPreviewPrompt(
+        host: LinkPreviewStore.normalizeDomain(host),
+        isDark: isDark,
+        onAdd: () => _enablePreview(url, host),
+      );
+    }
+
+    // Ещё не загружали — запускаем и пока ничего не рисуем.
+    if (!_previews.containsKey(url)) {
+      unawaited(_ensurePreview(url));
+      return const SizedBox.shrink();
+    }
+
+    final preview = _previews[url];
+    if (preview == null) return const SizedBox.shrink();
+    return LinkPreviewCard(
+      preview: preview,
+      isDark: isDark,
+      onDismiss: () => _dismissPreview(url),
+    );
+  }
+
+  /// Помечает ссылки из НОВЫХ сообщений (пришедших при открытом чате) как
+  /// запрошенные — для них превью грузим сразу, без клика.
+  /// Старые сообщения (seq <= _openedAtSeq) не трогаем.
+  void _markNewMessagesForPreview(List<Message> list) {
+    if (list.isEmpty) return;
+    final maxSeq = list.last.seq;
+    // Первый вызов: запоминаем «границу» старых сообщений и помечаем
+    // ссылки, превью которых уже лежат в кэше, — их показываем сразу.
+    if (_openedAtSeq < 0) {
+      _openedAtSeq = maxSeq;
+      final store = ref.read(linkPreviewStoreProvider).value;
+      if (store != null) {
+        for (final m in list) {
+          final url = _firstUrl(m.payload);
+          if (url != null && store.get(url) != null) {
+            _previewRequested.add(url);
+          }
+        }
+      }
+      return;
+    }
+    if (maxSeq <= _openedAtSeq) return;
+
+    final store = ref.read(linkPreviewStoreProvider).value;
+    if (store == null) return;
+
+    var changed = false;
+    for (final m in list) {
+      if (m.seq <= _openedAtSeq) continue;
+      final url = _firstUrl(m.payload);
+      if (url == null) continue;
+      final host = Uri.tryParse(url)?.host ?? '';
+      if (host.isEmpty || !store.isAllowed(host)) continue;
+      if (_previewRequested.add(url)) changed = true;
+    }
+    _openedAtSeq = maxSeq;
+    if (changed) {
+      // Перерисовка не нужна прямо сейчас: build уже идёт.
+      // Превью подхватится при следующем построении сообщения.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
+  /// Включает превью (тап по промпту): добавляет домен в белый список,
+  /// помечает ЭТУ ссылку как запрошенную и перерисовывает — загрузка
+  /// запустится при построении сообщения.
+  Future<void> _enablePreview(String url, String host) async {
+    final store = await ref.read(linkPreviewStoreProvider.future);
+    await store.addDomain(host);
+    if (!mounted) return;
+    setState(() => _previewRequested.add(url));
+  }
+
+  /// Выключает превью (крестик на карточке): убирает домен из белого списка
+  /// и удаляет ТОЛЬКО это превью (запись в кэше + файл картинки).
+  Future<void> _dismissPreview(String url) async {
+    final host = Uri.tryParse(url)?.host ?? '';
+    final store = await ref.read(linkPreviewStoreProvider.future);
+    if (host.isNotEmpty) await store.removeDomain(host);
+
+    try {
+      final svc = await ref.read(linkPreviewServiceProvider.future);
+      final imagePath = await svc.forget(url);
+      await svc.removeImage(imagePath);
+    } catch (_) {
+      // Не критично: превью всё равно скроем.
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _previews.remove(url);
+      _previewRequested.remove(url);
+    });
   }
 
   // ---------- MEDIA ----------
@@ -1077,6 +1248,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       } else {
         _messages = list;
       }
+      _markNewMessagesForPreview(list);
     });
 
     final reactionsBySeq = <int, List<Reaction>>{};
@@ -1150,6 +1322,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             if (hasMedia) _mediaBubble(m, isDark),
                             if (m.payload.isNotEmpty)
                               _buildMessageText(m.payload, isDark),
+                            if (m.payload.isNotEmpty)
+                              _previewBlock(m.payload, isDark),
                             if (msgReactions.isNotEmpty)
                               _reactionsRow(msgReactions, isDark),
                             const SizedBox(height: 4),
