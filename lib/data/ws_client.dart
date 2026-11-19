@@ -137,6 +137,19 @@ class WsClient {
     });
   }
 
+  /// Отмена недоставленного сообщения (PROTOCOL.md §4.5).
+  /// Ответ придёт кадром `msg_cancel_result`.
+  bool sendMsgCancel({
+    required String chatId,
+    required String clientMsgId,
+  }) {
+    return send({
+      'type': 'msg_cancel',
+      'chat_id': chatId,
+      'client_msg_id': clientMsgId,
+    });
+  }
+
   bool sendAck({required String chatId, required int seq}) {
     return send({'type': 'ack', 'chat_id': chatId, 'seq': seq});
   }

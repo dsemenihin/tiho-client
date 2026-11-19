@@ -104,7 +104,27 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
-  Stream<List<Chat>> watchChats() => select(chats).watch();
+  /// Список чатов, отсортированный по времени последнего сообщения
+  /// (свежие сверху). Время берём по serverTs, если он есть, иначе clientTs.
+  /// Чаты без сообщений оказываются в конце (NULL при DESC).
+  Stream<List<Chat>> watchChats() {
+    // Время последнего сообщения: serverTs, при нуле — clientTs.
+    final lastTs = coalesce<int>([
+      messages.serverTs,
+      messages.clientTs,
+    ]).max();
+    final query = select(chats).join([
+      leftOuterJoin(messages, messages.chatId.equalsExp(chats.chatId)),
+    ])
+      ..groupBy([chats.chatId])
+      ..orderBy([
+        OrderingTerm.desc(lastTs),
+        OrderingTerm.asc(chats.chatId),
+      ]);
+    return query.watch().map(
+          (rows) => rows.map((r) => r.readTable(chats)).toList(),
+        );
+  }
 
   // ---------- Messages ----------
 
@@ -175,6 +195,12 @@ class AppDatabase extends _$AppDatabase {
               t.status.isNotValue('read'),
         ))
         .write(const MessagesCompanion(status: Value('read')));
+  }
+
+  /// Удаляет сообщение по client_msg_id (отмена недоставленного).
+  Future<void> deleteMessageByClientMsgId(String clientMsgId) async {
+    await (delete(messages)..where((t) => t.clientMsgId.equals(clientMsgId)))
+        .go();
   }
 
   Future<void> clearChatMessages(String chatId) async {

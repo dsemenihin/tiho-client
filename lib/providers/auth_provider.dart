@@ -158,6 +158,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       case 'msg_result':
         await _handleMsgResult(frame);
         break;
+      case 'msg_cancel_result':
+        await _handleMsgCancelResult(frame);
+        break;
       case 'error':
         _handleError(frame);
         break;
@@ -349,6 +352,22 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       status: status,
     );
     await db.removeOutbox(clientMsgId);
+  }
+
+  /// Результат отмены недоставленного сообщения (PROTOCOL.md §4.5).
+  /// cancelled / not_found — сообщение удаляем локально и из outbox.
+  /// already_delivered — сообщение уже ушло получателю, оставляем.
+  Future<void> _handleMsgCancelResult(Map<String, dynamic> frame) async {
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    final clientMsgId = frame['client_msg_id'] as String?;
+    final status = frame['status'] as String? ?? 'not_found';
+    if (clientMsgId == null) return;
+
+    if (status == 'cancelled' || status == 'not_found') {
+      await db.deleteMessageByClientMsgId(clientMsgId);
+      await db.removeOutbox(clientMsgId);
+    }
   }
 
   /// Кадр `error` от сервера (PROTOCOL.md §8).

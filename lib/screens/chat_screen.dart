@@ -1406,6 +1406,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                                 ),
                                 if (isMine) ...[
                                   const SizedBox(width: 4),
+                                  // Отмена недоставленного сообщения
+                                  // (PROTOCOL.md §4.5): иконка «мусор» левее
+                                  // иконки статуса, только пока сообщение
+                                  // не ушло получателю.
+                                  if (m.status == 'pending' ||
+                                      m.status == 'queued')
+                                    GestureDetector(
+                                      onTap: () => ref
+                                          .read(outboxProvider.notifier)
+                                          .cancel(
+                                            chatId: m.chatId,
+                                            clientMsgId: m.clientMsgId,
+                                          ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(
+                                          right: 4,
+                                        ),
+                                        child: Icon(
+                                          Icons.delete_outline,
+                                          size: 28,
+                                          color: isDark ? _darkTime : null,
+                                        ),
+                                      ),
+                                    ),
                                   Icon(
                                     _statusIcon(m.status),
                                     size: 28,

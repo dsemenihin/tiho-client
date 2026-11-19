@@ -73,6 +73,27 @@ class OutboxNotifier extends Notifier<void> {
     }
   }
 
+  /// Отмена недоставленного сообщения (PROTOCOL.md §4.5).
+  ///
+  /// Если сообщение ещё не ушло на сервер (WS недоступен) — удаляем
+  /// локально без запроса. Иначе шлём msg_cancel; удаление произойдёт
+  /// по кадру msg_cancel_result (cancelled / not_found).
+  Future<void> cancel({
+    required String chatId,
+    required String clientMsgId,
+  }) async {
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    final ws = ref.read(wsClientProvider);
+
+    final ok = ws.sendMsgCancel(chatId: chatId, clientMsgId: clientMsgId);
+    if (!ok) {
+      // На сервер сообщение не попадало — чистим локально.
+      await db.deleteMessageByClientMsgId(clientMsgId);
+      await db.removeOutbox(clientMsgId);
+    }
+  }
+
   Future<void> resendAll() async {
     final db = ref.read(databaseProvider);
     if (db == null) return;
