@@ -209,7 +209,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
   Future<void> _initialScroll() async {
     try {
       final list = await ref.read(messagesProvider(widget.chatId).future);
-      if (!mounted || list.isEmpty) return;
+      if (!mounted) return;
+      // Пустой чат: сообщений нет, но флаг всё равно ставим — иначе
+      // `_onPositionsChanged` навсегда заблокирован и первое пришедшее
+      // сообщение (например, ответ бота) не будет помечено прочитанным.
+      if (list.isEmpty) {
+        _didInitialScroll = true;
+        return;
+      }
+
 
       await Future.delayed(const Duration(milliseconds: 150));
       if (!mounted || _didInitialScroll) return;
@@ -412,8 +420,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     );
   }
 
+  /// Помечает прочитанным последнее чужое сообщение из списка.
+  ///
+  /// Вызывается, когда при открытом чате пришло новое сообщение: пользователь
+  /// его видит, значит оно прочитано. Без этого ответ собеседника оставался
+  /// «непрочитанным» в списке чатов (особенно в пустом чате, где
+  /// `_onPositionsChanged` ещё не срабатывал).
+  void _markLatestRead(List<Message> list) {
+    final myId = _myId();
+    if (myId.isEmpty) return;
+    var maxSeq = _maxVisibleSeq;
+    for (final m in list) {
+      if (m.from == myId) continue;
+      if (m.seq > maxSeq) maxSeq = m.seq;
+    }
+    if (maxSeq > _maxVisibleSeq) {
+      _maxVisibleSeq = maxSeq;
+      _scheduleRead();
+    }
+  }
+
   void _scheduleRead() {
     _readDebounce?.cancel();
+
     _readDebounce = Timer(const Duration(milliseconds: 300), () async {
       if (!mounted || _maxVisibleSeq <= 0) return;
       final seq = _maxVisibleSeq;
@@ -1327,12 +1356,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
         _messages = list;
         if (_didInitialScroll) {
           _scrollToBottom(list.length);
+          // Новое сообщение пришло при открытом чате — сразу помечаем
+          // прочитанным (иначе ответ собеседника «зависает» непрочитанным
+          // в списке чатов, пока пользователь не прокрутит список).
+          _markLatestRead(list);
         }
       } else {
         _messages = list;
       }
       _markNewMessagesForPreview(list);
     });
+
 
     final reactionsBySeq = <int, List<Reaction>>{};
     for (final r in reactions) {
