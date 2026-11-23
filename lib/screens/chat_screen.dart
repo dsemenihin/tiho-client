@@ -31,7 +31,7 @@ import '../services/open_external.dart';
 import '../services/video_thumb.dart';
 import '../widgets/link_preview_card.dart';
 import '../widgets/user_avatar.dart';
-import 'chat_list_screen.dart' show OnlineDot, chatsProvider;
+import 'chat_list_screen.dart' show chatsProvider;
 import 'image_full_screen.dart';
 import 'video_bubble.dart';
 
@@ -40,6 +40,7 @@ const _darkInputBg = Color(0xFF282E33);
 const _darkMsgBg = Color(0xFF2A2F33);
 const _darkMsgText = Color(0xFFF5F5F5);
 const _darkTime = Color(0xFF737F87);
+const _darkPreview = Color(0xFF7A808A);
 const _darkCheck = Color(0xFF40E6C5);
 const _darkReactionOwn = Color(0xFF50D4C3);
 const _darkReactionOther = Color(0xFF254949);
@@ -1340,9 +1341,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
 
     final myId = _myId();
     final opponentId = widget.opponentId;
-    final online = opponentId != null
-        ? (ref.watch(presenceProvider)[opponentId] ?? false)
-        : false;
+    final presenceInfo =
+        opponentId != null ? ref.watch(presenceProvider)[opponentId] : null;
+    final online = presenceInfo?.online ?? false;
+    final lastSeen = presenceInfo?.lastSeen ?? 0;
 
     // Имя в шапке: display_name оппонента с fallback на переданный title.
     final profiles = ref.watch(profilesProvider).value ?? const {};
@@ -1362,17 +1364,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
               UserAvatar(clientId: opponentId, radius: 16),
               const SizedBox(width: 8),
             ],
+            // Имя (жирным) и под ним статус: «в сети» / «был(а) X назад».
             // Длинное имя обрезаем: справа в шапке ещё кнопка «Очистить чат»,
             // она должна оставаться видимой при любой длине имени.
             Flexible(
-              child: Text(
-                title,
-                style: const TextStyle(fontSize: 28),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (opponentId != null)
+                    Text(
+                      presenceStatusText(online: online, lastSeen: lastSeen),
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: online
+                            ? Colors.green
+                            : (isDark ? _darkPreview : Colors.black54),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
               ),
             ),
-            if (online) ...[const SizedBox(width: 6), const OnlineDot()],
           ],
         ),
         actions: [

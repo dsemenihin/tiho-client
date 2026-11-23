@@ -217,11 +217,14 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final profiles = (frame['profiles'] as List<dynamic>? ?? []);
     for (final raw in profiles) {
       final p = raw as Map<String, dynamic>;
+      final pid = p['client_id'] as String;
       await db.upsertProfile(
-        clientId: p['client_id'] as String,
+        clientId: pid,
         displayName: (p['display_name'] as String?) ?? '',
         avatarVersion: (p['avatar_version'] as String?) ?? '',
       );
+      // last_seen — время последней активности (PROTOCOL.md §3.1).
+      presence.setLastSeen(pid, (p['last_seen'] as int?) ?? 0);
     }
 
     state = AsyncData(AuthAuthenticated(clientId: clientId));

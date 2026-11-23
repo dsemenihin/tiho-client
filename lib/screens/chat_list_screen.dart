@@ -164,7 +164,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
 
               final chat = list[i];
               final opponent = opponentId(chat, myId);
-              final online = presence[opponent] ?? false;
+              final online = presence[opponent]?.online ?? false;
               // Имя оппонента: display_name с fallback на client_id.
               final opponentName = displayNameOf(profiles, opponent);
 
