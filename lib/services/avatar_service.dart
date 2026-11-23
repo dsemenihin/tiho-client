@@ -1,0 +1,118 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+import 'package:image/image.dart' as img;
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+const String _kHttpBase = String.fromEnvironment(
+  'HTTP_URL',
+  defaultValue: 'http://127.0.0.1:8080',
+);
+
+/// Размер аватарки на клиенте (квадрат 512×512, как согласовано).
+const int kAvatarSize = 512;
+
+/// Сервис аватарок: сжатие, загрузка на сервер и кэш на диске.
+///
+/// Кэш: `<appSupport>/avatars/<version>.jpg`, где version — sha256 содержимого
+/// (его возвращает сервер в `avatar_version`). Файл в кэше показываем всегда,
+/// даже если сервер обнулил версию (деградация, см. PROJECT_MEMORY).
+class AvatarService {
+  AvatarService({required this.token});
+
+  final String token;
+
+  Map<String, String> get _headers => {
+        'Authorization': 'Bearer $token',
+      };
+
+  /// Каталог кэша аватарок.
+  Future<Directory> _cacheDir() async {
+    final dir = await getApplicationSupportDirectory();
+    final avatars = Directory(p.join(dir.path, 'avatars'));
+    await avatars.create(recursive: true);
+    return avatars;
+  }
+
+  /// Публичный доступ к каталогу кэша (для поиска «любой» аватарки).
+  Future<Directory> cacheDir() => _cacheDir();
+
+  /// Путь к закэшированной аватарке по версии (или null, если нет).
+  Future<String?> cachedPath(String version) async {
+    if (version.isEmpty) return null;
+    final dir = await _cacheDir();
+    final file = File(p.join(dir.path, '$version.jpg'));
+    return await file.exists() ? file.path : null;
+  }
+
+  /// Сжать картинку до квадрата 512×512 JPEG.
+  /// Возвращает байты JPEG или null при ошибке декодирования.
+  static Uint8List? compressToJpeg(Uint8List bytes) {
+    final decoded = img.decodeImage(bytes);
+    if (decoded == null) return null;
+    // Кроп по центру до квадрата, затем ресайз до 512×512.
+    final side = decoded.width < decoded.height ? decoded.width : decoded.height;
+    final x = (decoded.width - side) ~/ 2;
+    final y = (decoded.height - side) ~/ 2;
+    final square = img.copyCrop(decoded, x: x, y: y, width: side, height: side);
+    final resized = img.copyResize(
+      square,
+      width: kAvatarSize,
+      height: kAvatarSize,
+      interpolation: img.Interpolation.average,
+    );
+    return img.encodeJpg(resized, quality: 85);
+  }
+
+  /// Загрузить аватарку на сервер (`PUT /avatar`).
+  /// Возвращает `avatar_version` (sha256) или null при ошибке.
+  Future<String?> upload(Uint8List jpegBytes) async {
+    try {
+      final resp = await http.put(
+        Uri.parse('$_kHttpBase/avatar'),
+        headers: {
+          ..._headers,
+          'Content-Type': 'image/jpeg',
+        },
+        body: jpegBytes,
+      );
+      if (resp.statusCode != 200) return null;
+      // Ответ: {"avatar_version":"<sha256>"}.
+      final body = resp.body;
+      final match = RegExp(r'"avatar_version"\s*:\s*"([^"]+)"').firstMatch(body);
+      final version = match?.group(1);
+      if (version == null || version.isEmpty) return null;
+      // Кладём в кэш сразу, чтобы не качать обратно.
+      final dir = await _cacheDir();
+      final file = File(p.join(dir.path, '$version.jpg'));
+      await file.writeAsBytes(jpegBytes);
+      return version;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Скачать аватарку по версии в кэш. Возвращает локальный путь или null.
+  Future<String?> download(String version) async {
+    if (version.isEmpty) return null;
+    final cached = await cachedPath(version);
+    if (cached != null) return cached;
+    try {
+      // Аватарки качаются отдельным эндпоинтом (доступ по общему чату),
+      // а не через /media/ (там проверка по MemStore, аватарки не учтены).
+      final resp = await http.get(
+        Uri.parse('$_kHttpBase/avatar/$version'),
+        headers: _headers,
+      );
+      if (resp.statusCode != 200) return null;
+      final dir = await _cacheDir();
+      final file = File(p.join(dir.path, '$version.jpg'));
+      await file.writeAsBytes(resp.bodyBytes);
+      return file.path;
+    } catch (_) {
+      return null;
+    }
+  }
+}

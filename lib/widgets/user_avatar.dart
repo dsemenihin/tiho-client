@@ -1,0 +1,136 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+
+import '../providers/auth_provider.dart';
+import '../providers/data_providers.dart';
+import '../providers/profiles_provider.dart';
+import '../services/avatar_service.dart';
+
+/// Круглая аватарка пользователя.
+///
+/// Логика (см. PROJECT_MEMORY, «Аватарки»):
+/// - путь к файлу вычисляется синхронно из `avatar_version` прямо в build —
+///   поэтому смена версии сразу отражается в UI (без гонок с async-загрузкой);
+/// - если файла по версии нет в кэше — качаем в фоне и перерисовываемся;
+/// - если версии нет — заглушка (первая буква имени).
+class UserAvatar extends ConsumerStatefulWidget {
+  const UserAvatar({
+    super.key,
+    required this.clientId,
+    this.radius = 20,
+  });
+
+  final String clientId;
+  final double radius;
+
+  @override
+  ConsumerState<UserAvatar> createState() => _UserAvatarState();
+}
+
+class _UserAvatarState extends ConsumerState<UserAvatar> {
+  /// Каталог кэша аватарок (получаем один раз, он не меняется).
+  String? _cacheDirPath;
+
+  /// Версия, для которой уже запущено скачивание (защита от дублей).
+  String? _downloadingVersion;
+
+  @override
+  void initState() {
+    super.initState();
+    // Каталог кэша нужен для синхронной проверки файла в build.
+    AvatarService(token: '').cacheDir().then((d) {
+      if (mounted) setState(() => _cacheDirPath = d.path);
+    });
+  }
+
+  Future<String?> _token() async {
+    try {
+      return await ref
+          .read(secureStorageProvider)
+          .read(key: 'token_$kClientSlot');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Синхронный путь к закэшированной аватарке по версии (или null).
+  String? _cachedPathSync(String version) {
+    final dir = _cacheDirPath;
+    if (dir == null || version.isEmpty) return null;
+    final f = File(p.join(dir, '$version.jpg'));
+    return f.existsSync() ? f.path : null;
+  }
+
+  /// Скачать аватарку в кэш (если её там нет). После скачивания
+  /// вызываем setState — build пересчитает путь и покажет картинку.
+  Future<void> _downloadIfNeeded(String version) async {
+    if (version.isEmpty || _downloadingVersion == version) return;
+    _downloadingVersion = version;
+    final token = await _token();
+    if (token == null) return;
+    final svc = AvatarService(token: token);
+    final cached = await svc.cachedPath(version);
+    if (cached == null) {
+      await svc.download(version);
+    }
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profiles = ref.watch(profilesProvider).value ?? const {};
+    final name = displayNameOf(profiles, widget.clientId);
+    final letter = name.isEmpty ? '?' : name.characters.first.toUpperCase();
+    final version = profiles[widget.clientId]?.avatarVersion ?? '';
+
+    // Путь вычисляем синхронно из версии — без локального состояния,
+    // чтобы смена версии сразу отражалась в UI.
+    final path = _cachedPathSync(version);
+    if (path == null && version.isNotEmpty) {
+      // Файла нет — качаем в фоне (после кадра, чтобы не трогать
+      // провайдеры во время build).
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _downloadIfNeeded(version);
+      });
+    }
+
+    final size = widget.radius * 2;
+
+    return ClipOval(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: path != null
+            ? Image.file(
+                File(path),
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => _placeholder(letter, size),
+              )
+            : _placeholder(letter, size),
+      ),
+    );
+  }
+
+  Widget _placeholder(String letter, double size) {
+    return Container(
+      width: size,
+      height: size,
+      color: Theme.of(context).colorScheme.primaryContainer,
+      alignment: Alignment.center,
+      child: Text(
+        letter,
+        style: TextStyle(
+          fontSize: size * 0.45,
+          fontWeight: FontWeight.w600,
+          color: Theme.of(context).colorScheme.onPrimaryContainer,
+        ),
+      ),
+    );
+  }
+}

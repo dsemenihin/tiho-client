@@ -23,12 +23,14 @@ import '../providers/messages_provider.dart';
 import '../providers/notifications_provider.dart';
 import '../providers/outbox_provider.dart';
 import '../providers/presence_provider.dart';
+import '../providers/profiles_provider.dart';
 import '../providers/reactions_provider.dart';
 import '../services/link_preview_store.dart';
 import '../services/media_service.dart';
 import '../services/open_external.dart';
 import '../services/video_thumb.dart';
 import '../widgets/link_preview_card.dart';
+import '../widgets/user_avatar.dart';
 import 'chat_list_screen.dart' show OnlineDot, chatsProvider;
 import 'image_full_screen.dart';
 import 'video_bubble.dart';
@@ -276,6 +278,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
       AuthAuthenticated(:final clientId) => clientId,
       _ => '',
     };
+  }
+
+  /// Текущие профили (client_id → имя) для подписей в бабблах.
+  Map<String, Profile> _profiles() {
+    return ref.read(profilesProvider).value ?? const {};
   }
 
   Future<String?> _token() async {
@@ -987,7 +994,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                 );
             return ListTile(
               leading: const Icon(Icons.chat),
-              title: Text(opponent, style: const TextStyle(fontSize: 20)),
+              title: Text(
+                displayNameOf(_profiles(), opponent),
+                style: const TextStyle(fontSize: 20),
+              ),
               onTap: () {
                 Navigator.pop(ctx);
                 _forwardTo(chat.chatId, m);
@@ -1147,7 +1157,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     bool isDark,
     void Function(int seq) onTap,
   ) {
-    final from = (reply['from'] as String?) ?? '?';
+    final fromRaw = (reply['from'] as String?) ?? '?';
+    final from = displayNameOf(_profiles(), fromRaw);
     final preview = (reply['preview'] as String?) ?? '';
     final seq = (reply['seq'] as int?) ?? 0;
     final color = isDark ? _darkTime : Colors.black54;
@@ -1211,6 +1222,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                 children: [
                   Text(
                     from,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: color,
                       fontSize: 16,
@@ -1233,7 +1246,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
   }
 
   Widget _forwardedBlock(Map<String, dynamic> fwd, bool isDark) {
-    final from = (fwd['from'] as String?) ?? '?';
+    final from = displayNameOf(_profiles(), (fwd['from'] as String?) ?? '?');
     final color = isDark ? _darkTime : Colors.black54;
 
     return Container(
@@ -1244,6 +1257,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
       ),
       child: Text(
         'Переслано из $from',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: color,
           fontSize: 16,
@@ -1329,7 +1344,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
         ? (ref.watch(presenceProvider)[opponentId] ?? false)
         : false;
 
-    final title = widget.title ?? widget.chatId;
+    // Имя в шапке: display_name оппонента с fallback на переданный title.
+    final profiles = ref.watch(profilesProvider).value ?? const {};
+    final title = opponentId != null
+        ? displayNameOf(profiles, opponentId)
+        : (widget.title ?? widget.chatId);
 
     return Scaffold(
       backgroundColor: isDark ? _darkBg : null,
@@ -1338,7 +1357,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(title, style: const TextStyle(fontSize: 28)),
+            // Аватарка собеседника в шапке чата.
+            if (opponentId != null) ...[
+              UserAvatar(clientId: opponentId, radius: 16),
+              const SizedBox(width: 8),
+            ],
+            // Длинное имя обрезаем: справа в шапке ещё кнопка «Очистить чат»,
+            // она должна оставаться видимой при любой длине имени.
+            Flexible(
+              child: Text(
+                title,
+                style: const TextStyle(fontSize: 28),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
             if (online) ...[const SizedBox(width: 6), const OnlineDot()],
           ],
         ),
@@ -1397,8 +1430,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                // Имя обрезаем многоточием, а время и дату —
+                                // никогда: они должны быть видны всегда.
+                                if (!isMine) ...[
+                                  Flexible(
+                                    child: Text(
+                                      displayNameOf(profiles, m.from),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: isDark ? _darkTime : null,
+                                        fontSize: 20,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    ', ',
+                                    style: TextStyle(
+                                      color: isDark ? _darkTime : null,
+                                      fontSize: 20,
+                                    ),
+                                  ),
+                                ],
                                 Text(
-                                  isMine ? time : '${m.from}, $time',
+                                  time,
+                                  maxLines: 1,
+                                  softWrap: false,
                                   style: TextStyle(
                                     color: isDark ? _darkTime : null,
                                     fontSize: 20,
@@ -1453,6 +1510,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                           child: content,
                         );
 
+                        // Отступ «пустой» стороны баббла — доля ширины экрана
+                        // (12%, но не меньше 40 px): на телефоне бабблы шире,
+                        // на десктопе остаётся заметный отступ.
+                        final sideGap = (MediaQuery.sizeOf(context).width * 0.12)
+                            .clamp(40.0, double.infinity);
+
                         return GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           // Меню открываем в точке нажатия (как правая кнопка мыши),
@@ -1463,8 +1526,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                               _showMessageMenu(context, m, d.globalPosition),
                           child: Padding(
                             padding: EdgeInsets.only(
-                              left: isMine ? 100 : 8,
-                              right: isMine ? 8 : 100,
+                              left: isMine ? sideGap : 8,
+                              right: isMine ? 8 : sideGap,
                               top: 4,
                               bottom: 4,
                             ),
@@ -1508,7 +1571,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'В ответ ${_replyTo!.from}',
+                          'В ответ ${displayNameOf(profiles, _replyTo!.from)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,

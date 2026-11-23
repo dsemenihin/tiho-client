@@ -182,6 +182,12 @@ class WsClient {
     });
   }
 
+  /// Смена отображаемого имени (PROTOCOL.md §4.9).
+  /// Ответ придёт кадром `profile_update_result`.
+  bool sendProfileUpdate(String displayName) {
+    return send({'type': 'profile_update', 'display_name': displayName});
+  }
+
   Future<void> _closeChannel() async {
     await _sub?.cancel();
     _sub = null;

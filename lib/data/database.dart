@@ -74,14 +74,25 @@ class Reactions extends Table {
   Set<Column> get primaryKey => {chatId, seq, userId};
 }
 
-@DriftDatabase(tables: [Chats, Messages, Outbox, ReadHwm, Reactions])
+/// Профили пользователей (имя + версия аватарки).
+/// Источник — сервер: `auth_ok.profiles` и кадр `profile`.
+class Profiles extends Table {
+  TextColumn get clientId => text()();
+  TextColumn get displayName => text().withDefault(const Constant(''))();
+  TextColumn get avatarVersion => text().withDefault(const Constant(''))();
+
+  @override
+  Set<Column> get primaryKey => {clientId};
+}
+
+@DriftDatabase(tables: [Chats, Messages, Outbox, ReadHwm, Reactions, Profiles])
 class AppDatabase extends _$AppDatabase {
   AppDatabase(this.clientId) : super(_openConnection(clientId));
 
   final String clientId;
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => destructiveFallback;
@@ -262,6 +273,30 @@ class AppDatabase extends _$AppDatabase {
       out[row.read<String>('chat_id')] = row.read<int>('cnt');
     }
     return out;
+  }
+
+  // ---------- Profiles ----------
+
+  /// Сохраняет профиль пользователя (имя + версия аватарки).
+  Future<void> upsertProfile({
+    required String clientId,
+    required String displayName,
+    required String avatarVersion,
+  }) {
+    return into(profiles).insertOnConflictUpdate(
+      ProfilesCompanion.insert(
+        clientId: clientId,
+        displayName: Value(displayName),
+        avatarVersion: Value(avatarVersion),
+      ),
+    );
+  }
+
+  /// Поток всех известных профилей: client_id → профиль.
+  Stream<Map<String, Profile>> watchProfiles() {
+    return select(profiles).watch().map(
+          (rows) => {for (final r in rows) r.clientId: r},
+        );
   }
 
   // ---------- Reactions ----------

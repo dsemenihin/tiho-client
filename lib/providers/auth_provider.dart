@@ -161,6 +161,12 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       case 'msg_cancel_result':
         await _handleMsgCancelResult(frame);
         break;
+      case 'profile':
+        await _handleProfile(frame);
+        break;
+      case 'profile_update_result':
+        await _handleProfileUpdateResult(frame);
+        break;
       case 'error':
         _handleError(frame);
         break;
@@ -204,6 +210,17 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
           upTo: h['up_to'] as int,
           readTs: Value((h['read_ts'] as int?) ?? 0),
         ),
+      );
+    }
+
+    // Профили участников моих чатов (PROTOCOL.md §4.9).
+    final profiles = (frame['profiles'] as List<dynamic>? ?? []);
+    for (final raw in profiles) {
+      final p = raw as Map<String, dynamic>;
+      await db.upsertProfile(
+        clientId: p['client_id'] as String,
+        displayName: (p['display_name'] as String?) ?? '',
+        avatarVersion: (p['avatar_version'] as String?) ?? '',
       );
     }
 
@@ -368,6 +385,37 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       await db.deleteMessageByClientMsgId(clientMsgId);
       await db.removeOutbox(clientMsgId);
     }
+  }
+
+  /// Кадр `profile` — изменился профиль участника (имя/аватарка).
+  Future<void> _handleProfile(Map<String, dynamic> frame) async {
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    final clientId = frame['client_id'] as String?;
+    if (clientId == null) return;
+    await db.upsertProfile(
+      clientId: clientId,
+      displayName: (frame['display_name'] as String?) ?? '',
+      avatarVersion: (frame['avatar_version'] as String?) ?? '',
+    );
+  }
+
+  /// Результат смены своего имени. При успехе сразу обновляем локальный
+  /// профиль, чтобы UI показал новое имя, не дожидаясь кадра `profile`.
+  Future<void> _handleProfileUpdateResult(Map<String, dynamic> frame) async {
+    if ((frame['status'] as String?) != 'ok') return;
+    final db = ref.read(databaseProvider);
+    final me = ref.read(clientIdProvider);
+    if (db == null || me == null) return;
+    final name = (frame['display_name'] as String?) ?? '';
+    final existing = await (db.select(db.profiles)
+          ..where((t) => t.clientId.equals(me)))
+        .getSingleOrNull();
+    await db.upsertProfile(
+      clientId: me,
+      displayName: name,
+      avatarVersion: existing?.avatarVersion ?? '',
+    );
   }
 
   /// Кадр `error` от сервера (PROTOCOL.md §8).

@@ -9,9 +9,12 @@ import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
 import '../providers/notifications_provider.dart';
 import '../providers/presence_provider.dart';
+import '../providers/profiles_provider.dart';
 import '../providers/unread_provider.dart';
 import '../services/video_thumb.dart';
+import '../widgets/user_avatar.dart';
 import 'chat_screen.dart';
+import 'profile_screen.dart';
 import 'settings_screen.dart';
 
 final chatsProvider = StreamProvider<List<Chat>>((ref) {
@@ -88,6 +91,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
     final lastMessages = ref.watch(lastMessagesProvider).value ?? const {};
     final presence = ref.watch(presenceProvider);
     final unreadCounts = ref.watch(unreadProvider);
+    final profiles = ref.watch(profilesProvider).value ?? const {};
     final myId = switch (ref.watch(authProvider).value) {
       AuthAuthenticated(:final clientId) => clientId,
       _ => '?',
@@ -106,9 +110,26 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
     return Scaffold(
       backgroundColor: isDark ? _darkBg : null,
       appBar: AppBar(
-        title: Text('Чаты — $myId', style: const TextStyle(fontSize: 28)),
+        // Заголовок: «display_name (client_id):» с фоллбеком на «client_id:».
+        // Длинное имя обрезаем многоточием — кнопки профиля и логаута
+        // в actions должны оставаться видимыми при любой длине.
+        title: Text(
+          _titleText(profiles, myId),
+          style: const TextStyle(fontSize: 28),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         backgroundColor: isDark ? _darkBg : null,
         actions: [
+          IconButton(
+            icon: const Icon(Icons.edit, size: 28),
+            tooltip: 'Профиль',
+            onPressed: () {
+              Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => const ProfileScreen(),
+              ));
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.logout, size: 28),
             onPressed: () => ref.read(authProvider.notifier).logout(),
@@ -144,6 +165,8 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
               final chat = list[i];
               final opponent = opponentId(chat, myId);
               final online = presence[opponent] ?? false;
+              // Имя оппонента: display_name с fallback на client_id.
+              final opponentName = displayNameOf(profiles, opponent);
 
               final lastMsg = lastMessages[chat.chatId];
               final hwm = ref.watch(readHwmProvider(chat.chatId)).value ??
@@ -157,13 +180,22 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                   lastMsg.seq > myUpTo;
 
               return ListTile(
-                leading: const CircleAvatar(
-                  child: Icon(Icons.chat, size: 28),
-                ),
+                // Аватарка собеседника (круг с картинкой или буквой).
+                leading: UserAvatar(clientId: opponent, radius: 20),
                 title: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(opponent, style: nameStyle),
+                    // Длинное имя обрезаем многоточием: место справа занято
+                    // временем и бейджем непрочитанных (trailing), они должны
+                    // помещаться на экран при любой длине имени.
+                    Flexible(
+                      child: Text(
+                        opponentName,
+                        style: nameStyle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                     const SizedBox(width: 6),
                     if (online) const OnlineDot(),
                   ],
@@ -185,7 +217,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                   Navigator.of(context).push(MaterialPageRoute(
                     builder: (_) => ChatScreen(
                       chatId: chat.chatId,
-                      title: opponent,
+                      title: opponentName,
                       opponentId: opponent,
                       membersJson: chat.membersJson,
                     ),
@@ -197,6 +229,14 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
         },
       ),
     );
+  }
+
+  /// Заголовок списка чатов: «display_name (client_id):», а если имени нет —
+  /// «client_id:». Имя берём из профиля, fallback — сам client_id.
+  String _titleText(Map<String, Profile> profiles, String myId) {
+    final name = profiles[myId]?.displayName.trim() ?? '';
+    if (name.isEmpty) return '$myId:';
+    return '$name ($myId):';
   }
 
   /// Правая колонка: время последнего сообщения сверху,
