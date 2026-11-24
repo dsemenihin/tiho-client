@@ -46,7 +46,11 @@ class InAppBanner extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          data.from,
+                          // Для группы — «название: имя», для личного — имя.
+                          // Имя — display_name отправителя (фоллбек client_id).
+                          data.groupName != null
+                              ? '${data.groupName}: ${data.fromName ?? data.from}'
+                              : (data.fromName ?? data.from),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(

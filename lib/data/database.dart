@@ -99,6 +99,12 @@ class AppDatabase extends _$AppDatabase {
 
   // ---------- Chats ----------
 
+  /// Один чат по id (или null, если его ещё нет в БД).
+  Future<Chat?> getChat(String chatId) {
+    return (select(chats)..where((t) => t.chatId.equals(chatId)))
+        .getSingleOrNull();
+  }
+
   Future<void> upsertChat(String chatId, List<String> members, int lastSeq) {
     return into(chats).insertOnConflictUpdate(
       ChatsCompanion.insert(

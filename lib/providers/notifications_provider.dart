@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data_providers.dart';
+import 'profiles_provider.dart';
 
 const String _kNotificationsKey = 'in_app_notifications';
 
@@ -64,11 +65,28 @@ class BannerData {
     required this.chatId,
     required this.from,
     required this.text,
+    this.fromName,
+    this.membersJson,
+    this.groupName,
   });
 
   final String chatId;
+
+  /// client_id отправителя (нужен для навигации/opponentId).
   final String from;
+
+  /// Отображаемое имя отправителя (display_name, иначе client_id).
+  final String? fromName;
+
   final String text;
+
+  /// Участники чата (через запятую) — нужны, чтобы открыть групповой чат
+  /// из баннера с правильной шапкой. null — неизвестно (личный чат).
+  final String? membersJson;
+
+  /// Название группы (chat_id без префикса) — для заголовка баннера
+  /// «название: имя». null — личный чат.
+  final String? groupName;
 }
 
 /// Слушает WS-кадры `msg` и решает, показывать ли баннер.
@@ -122,7 +140,44 @@ class NotificationNotifier extends Notifier<BannerData?> {
     final text = _describe(frame);
     if (text == null) return;
 
-    state = BannerData(chatId: chatId, from: from, text: text);
+    // Группа определяется по префиксу chat_id (`grp:team`) — не зависим
+    // от того, есть ли чат в локальной БД. Для группы в заголовке баннера
+    // показываем «название: имя», для личного — только имя.
+    final isGroup = chatId.startsWith('grp:');
+    // Отображаемое имя отправителя: display_name, иначе client_id.
+    final fromName = displayNameOf(
+      ref.read(profilesProvider).value ?? const {},
+      from,
+    );
+    state = BannerData(
+      chatId: chatId,
+      from: from,
+      fromName: fromName,
+      text: text,
+      groupName: isGroup ? _groupNameOf(chatId) : null,
+    );
+
+    // Участников подтягиваем из локальной БД (если чат уже известен) —
+    // чтобы открыть чат из баннера с правильной шапкой.
+    final db = ref.read(databaseProvider);
+    if (db != null) {
+      unawaited(
+        db.getChat(chatId).then((c) {
+          if (c == null) return;
+          // Обновляем баннер, только если он всё ещё про этот чат.
+          final cur = state;
+          if (cur == null || cur.chatId != chatId) return;
+          state = BannerData(
+            chatId: chatId,
+            from: from,
+            fromName: fromName,
+            text: text,
+            membersJson: c.membersJson,
+            groupName: isGroup ? _groupNameOf(chatId) : null,
+          );
+        }),
+      );
+    }
 
     // Таймер не перезапускаем: если баннер уже висит — он скроется
     // в изначально отведённое время.
@@ -144,6 +199,12 @@ class NotificationNotifier extends Notifier<BannerData?> {
     final payload = (frame['payload'] as String?) ?? '';
     final text = _shorten(payload);
     return text.isEmpty ? null : text;
+  }
+
+  /// Название группы из chat_id: `grp:team` → «team».
+  String _groupNameOf(String chatId) {
+    final i = chatId.indexOf(':');
+    return i >= 0 ? chatId.substring(i + 1) : chatId;
   }
 
   /// Обрезает текст до 60 символов, убирая переводы строк.

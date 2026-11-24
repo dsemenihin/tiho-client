@@ -9,6 +9,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
@@ -31,7 +32,7 @@ import '../services/open_external.dart';
 import '../services/video_thumb.dart';
 import '../widgets/link_preview_card.dart';
 import '../widgets/user_avatar.dart';
-import 'chat_list_screen.dart' show chatsProvider;
+import 'chat_list_screen.dart' show chatsProvider, groupNameOf;
 import 'image_full_screen.dart';
 import 'video_bubble.dart';
 
@@ -1374,17 +1375,59 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     }
 
     final myId = _myId();
-    final opponentId = widget.opponentId;
+    final profiles = ref.watch(profilesProvider).value ?? const {};
+
+    // Участники чата (из membersJson). Нужны, чтобы вычислить «оппонента»
+    // и тип чата, даже если экран открыт из баннера без opponentId/title.
+    // Если membersJson не передан (чат открыт из баннера, а в БД его ещё
+    // нет) — берём участников из списка чатов, когда они появятся.
+    var membersJson = widget.membersJson;
+    if (membersJson == null || membersJson.isEmpty) {
+      final chats = ref.watch(chatsProvider).value ?? const <Chat>[];
+      for (final c in chats) {
+        if (c.chatId == widget.chatId) {
+          membersJson = c.membersJson;
+          break;
+        }
+      }
+    }
+    final members = (membersJson ?? '')
+        .split(',')
+        .where((p) => p.isNotEmpty)
+        .toList();
+    // Группа: либо больше двух участников, либо префикс chat_id `grp:`
+    // (на случай, если membersJson ещё не известен — чат открыт из баннера).
+    final isGroup = members.length > 2 || widget.chatId.startsWith('grp:');
+
+    // Оппонент: переданный явно, иначе первый участник, который не я.
+    // Для группы оппонента нет (null).
+    final opponentId = isGroup
+        ? null
+        : (widget.opponentId ??
+            members.firstWhere((m) => m != myId, orElse: () => ''));
+
     final presenceInfo =
         opponentId != null ? ref.watch(presenceProvider)[opponentId] : null;
     final online = presenceInfo?.online ?? false;
     final lastSeen = presenceInfo?.lastSeen ?? 0;
 
-    // Имя в шапке: display_name оппонента с fallback на переданный title.
-    final profiles = ref.watch(profilesProvider).value ?? const {};
+    // Имя в шапке: для личного чата — display_name оппонента; для группы —
+    // название из chat_id без префикса (grp:team → «team»); fallback — title.
     final title = opponentId != null
         ? displayNameOf(profiles, opponentId)
-        : (widget.title ?? widget.chatId);
+        : (widget.title ?? groupNameOf(widget.chatId));
+
+    // В группе «онлайн» — если в сети хотя бы один участник (кроме меня).
+    final groupOnline = isGroup &&
+        members.any((m) => m != myId && (ref.watch(presenceProvider)[m]?.online ?? false));
+    // Подпись под названием группы: число участников со склонением
+    // по правилам русского языка (1 участник, 2 участника, 5 участников).
+    // Позже по ней сделаем клик — детально кто и когда был онлайн.
+    // Если участники ещё неизвестны (чат открыт из баннера, в БД его нет) —
+    // подпись не показываем, чтобы не было «0 участников».
+    final groupSubtitle = isGroup && members.isNotEmpty
+        ? participantsLabel(members.length)
+        : null;
 
     return Scaffold(
       backgroundColor: isDark ? _darkBg : null,
@@ -1393,9 +1436,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Аватарка собеседника в шапке чата.
+            // Аватарка собеседника в шапке чата; у группы — иконка группы.
             if (opponentId != null) ...[
               UserAvatar(clientId: opponentId, radius: 16),
+              const SizedBox(width: 8),
+            ] else if (isGroup) ...[
+              const CircleAvatar(
+                radius: 16,
+                child: Icon(Icons.group, size: 18),
+              ),
               const SizedBox(width: 8),
             ],
             // Имя (жирным) и под ним статус: «в сети» / «был(а) X назад».
@@ -1421,6 +1470,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                       style: TextStyle(
                         fontSize: 14,
                         color: online
+                            ? Colors.green
+                            : (isDark ? _darkPreview : Colors.black54),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    )
+                  else if (groupSubtitle != null)
+                    // Группа: число участников; зелёным, если кто-то онлайн.
+                    Text(
+                      groupSubtitle,
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: groupOnline
                             ? Colors.green
                             : (isDark ? _darkPreview : Colors.black54),
                       ),
@@ -1723,6 +1785,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
         return Icons.schedule;
     }
   }
+}
+
+/// Подпись числа участников со склонением по правилам русского языка:
+/// 1 участник, 2 участника, 5 участников, 21 участник, 22 участника и т.д.
+String participantsLabel(int count) {
+  return Intl.plural(
+    count,
+    locale: 'ru',
+    one: '$count участник', // 1, 21, 31...
+    few: '$count участника', // 2, 3, 4, 22...
+    many: '$count участников', // 0, 5-20, 25...
+    other: '$count участника', // для дробных чисел
+    name: 'participants',
+    args: [count],
+  );
 }
 
 String previewText(String payload, {int maxChars = 60}) {

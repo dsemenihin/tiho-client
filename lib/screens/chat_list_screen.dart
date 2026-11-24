@@ -163,10 +163,20 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
               }
 
               final chat = list[i];
+              final group = isGroupChat(chat);
               final opponent = opponentId(chat, myId);
-              final online = presence[opponent]?.online ?? false;
-              // Имя оппонента: display_name с fallback на client_id.
-              final opponentName = displayNameOf(profiles, opponent);
+              // Для группы «онлайн» — если в сети хотя бы один участник.
+              final online = group
+                  ? otherMembers(chat, myId)
+                      .any((m) => presence[m]?.online ?? false)
+                  : (presence[opponent]?.online ?? false);
+              // Название: «Группа (N)» или display_name собеседника.
+              final chatTitle = chatTitleOf(chat, myId, profiles);
+              // В группе показываем автора последнего сообщения.
+              final lastFrom = lastMessages[chat.chatId]?.from;
+              final showAuthor = group &&
+                  lastFrom != null &&
+                  lastFrom != myId;
 
               final lastMsg = lastMessages[chat.chatId];
               final hwm = ref.watch(readHwmProvider(chat.chatId)).value ??
@@ -180,8 +190,13 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                   lastMsg.seq > myUpTo;
 
               return ListTile(
-                // Аватарка собеседника (круг с картинкой или буквой).
-                leading: UserAvatar(clientId: opponent, radius: 20),
+                // Аватарка: у группы — иконка, у личного чата — собеседник.
+                leading: group
+                    ? const CircleAvatar(
+                        radius: 20,
+                        child: Icon(Icons.group, size: 22),
+                      )
+                    : UserAvatar(clientId: opponent, radius: 20),
                 title: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -190,7 +205,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                     // помещаться на экран при любой длине имени.
                     Flexible(
                       child: Text(
-                        opponentName,
+                        chatTitle,
                         style: nameStyle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -207,6 +222,9 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                         unread ? FontWeight.bold : FontWeight.normal,
                   ),
                   isDark,
+                  author: showAuthor
+                      ? displayNameOf(profiles, lastFrom)
+                      : null,
                 ),
                 trailing: _buildTrailing(
                   lastMsg,
@@ -217,8 +235,10 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                   Navigator.of(context).push(MaterialPageRoute(
                     builder: (_) => ChatScreen(
                       chatId: chat.chatId,
-                      title: opponentName,
-                      opponentId: opponent,
+                      title: chatTitle,
+                      // В группе нет одного «оппонента» — шапка покажет
+                      // название группы и число участников.
+                      opponentId: group ? null : opponent,
                       membersJson: chat.membersJson,
                     ),
                   ));
@@ -295,14 +315,23 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
     );
   }
 
-  Widget _buildPreview(Message? m, TextStyle style, bool isDark) {
+  /// Превью последнего сообщения. [author] — имя автора для групповых
+  /// чатов (показывается префиксом «Имя: текст»).
+  Widget _buildPreview(
+    Message? m,
+    TextStyle style,
+    bool isDark, {
+    String? author,
+  }) {
     if (m == null) {
       return Text('Нет сообщений', style: style, maxLines: 1);
     }
+    // Префикс автора для групп: «Имя: ».
+    final prefix = author == null ? '' : '$author: ';
     final media = _parseMedia(m);
     if (media == null) {
       return Text(
-        previewText(m.payload),
+        '$prefix${previewText(m.payload)}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: style,
@@ -335,7 +364,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              'Фото',
+              '$prefixФото',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: style,
@@ -384,7 +413,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              hasThumb ? 'Видео' : name,
+              '$prefix${hasThumb ? 'Видео' : name}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: style,
@@ -402,7 +431,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
         const SizedBox(width: 6),
         Flexible(
           child: Text(
-            name,
+            '$prefix$name',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: style,
@@ -462,6 +491,40 @@ String opponentId(Chat chat, String myId) {
     if (p.isNotEmpty && p != myId) return p;
   }
   return '';
+}
+
+/// Участники чата без меня (для групповых чатов).
+List<String> otherMembers(Chat chat, String myId) {
+  return chat.membersJson
+      .split(',')
+      .where((p) => p.isNotEmpty && p != myId)
+      .toList();
+}
+
+/// Групповой чат: больше двух участников.
+bool isGroupChat(Chat chat) {
+  return chat.membersJson.split(',').where((p) => p.isNotEmpty).length > 2;
+}
+
+/// Название чата для списка и шапки: для группы — chat_id без префикса
+/// (`grp:team` → «team»), для личного чата — display_name собеседника
+/// с fallback на client_id.
+String chatTitleOf(
+  Chat chat,
+  String myId,
+  Map<String, Profile> profiles,
+) {
+  if (isGroupChat(chat)) {
+    return groupNameOf(chat.chatId);
+  }
+  return displayNameOf(profiles, opponentId(chat, myId));
+}
+
+/// Название группы из chat_id: отрезаем префикс до первого двоеточия
+/// (`grp:team` → «team»). Если префикса нет — возвращаем как есть.
+String groupNameOf(String chatId) {
+  final i = chatId.indexOf(':');
+  return i >= 0 ? chatId.substring(i + 1) : chatId;
 }
 
 String previewText(String payload, {int maxChars = 60}) {

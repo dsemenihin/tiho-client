@@ -151,7 +151,14 @@ class _BannerOverlay {
               _BannerOverlay.instance.show(null);
               navigatorKey.currentState?.push(
                 MaterialPageRoute<void>(
-                  builder: (_) => ChatScreen(chatId: data.chatId),
+                  builder: (_) => ChatScreen(
+                    chatId: data.chatId,
+                    // Участники из баннера: для группы шапка покажет
+                    // название и число участников.
+                    membersJson: data.membersJson,
+                    // Для личного чата — сразу имя собеседника в шапке.
+                    opponentId: data.groupName == null ? data.from : null,
+                  ),
                 ),
               );
             },
