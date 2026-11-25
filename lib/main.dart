@@ -120,6 +120,11 @@ class _BannerOverlay {
 
   OverlayEntry? _entry;
 
+  /// Актуальные данные баннера. `OverlayEntry.builder` замыкает это поле,
+  /// поэтому при обновлении баннера (например, когда из БД подтянулось
+  /// название группы) достаточно поменять `_data` и вызвать `markNeedsBuild`.
+  BannerData? _data;
+
   void show(BannerData? data) {
     final overlay = navigatorKey.currentState?.overlay;
     if (overlay == null) return;
@@ -128,43 +133,52 @@ class _BannerOverlay {
     if (data == null) {
       _entry?.remove();
       _entry = null;
+      _data = null;
       return;
     }
 
-    // Баннер уже висит — просто обновляем содержимое.
+    // Баннер уже висит — обновляем данные и перестраиваем содержимое.
     if (_entry != null) {
+      _data = data;
       _entry!.markNeedsBuild();
       return;
     }
 
+    _data = data;
     _entry = OverlayEntry(
-      builder: (_) => Positioned(
-        top: 0,
-        left: 0,
-        right: 0,
-        child: SafeArea(
-          bottom: false,
-          child: InAppBanner(
-            data: data,
-            onTap: () {
-              // Открываем чат поверх текущего экрана и скрываем баннер.
-              _BannerOverlay.instance.show(null);
-              navigatorKey.currentState?.push(
-                MaterialPageRoute<void>(
-                  builder: (_) => ChatScreen(
-                    chatId: data.chatId,
-                    // Участники из баннера: для группы шапка покажет
-                    // название и число участников.
-                    membersJson: data.membersJson,
-                    // Для личного чата — сразу имя собеседника в шапке.
-                    opponentId: data.groupName == null ? data.from : null,
+      builder: (_) {
+        // Берём актуальные данные из поля, а не из замыкания: баннер может
+        // обновиться (название группы из БД) уже после первого показа.
+        final d = _data;
+        if (d == null) return const SizedBox.shrink();
+        return Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: SafeArea(
+            bottom: false,
+            child: InAppBanner(
+              data: d,
+              onTap: () {
+                // Открываем чат поверх текущего экрана и скрываем баннер.
+                _BannerOverlay.instance.show(null);
+                navigatorKey.currentState?.push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ChatScreen(
+                      chatId: d.chatId,
+                      // Участники из баннера: для группы шапка покажет
+                      // название и число участников.
+                      membersJson: d.membersJson,
+                      // Для личного чата — сразу имя собеседника в шапке.
+                      opponentId: d.groupName == null ? d.from : null,
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
     overlay.insert(_entry!);
   }

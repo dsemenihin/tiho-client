@@ -26,10 +26,13 @@ import '../providers/outbox_provider.dart';
 import '../providers/presence_provider.dart';
 import '../providers/profiles_provider.dart';
 import '../providers/reactions_provider.dart';
+import '../services/avatar_service.dart';
 import '../services/link_preview_store.dart';
 import '../services/media_service.dart';
 import '../services/open_external.dart';
 import '../services/video_thumb.dart';
+import '../widgets/avatar_cropper.dart';
+import '../widgets/group_avatar.dart';
 import '../widgets/link_preview_card.dart';
 import '../widgets/user_avatar.dart';
 import 'chat_list_screen.dart' show chatsProvider, groupNameOf;
@@ -1382,13 +1385,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     // Если membersJson не передан (чат открыт из баннера, а в БД его ещё
     // нет) — берём участников из списка чатов, когда они появятся.
     var membersJson = widget.membersJson;
-    if (membersJson == null || membersJson.isEmpty) {
-      final chats = ref.watch(chatsProvider).value ?? const <Chat>[];
-      for (final c in chats) {
-        if (c.chatId == widget.chatId) {
+    // Название группы из БД (задаётся через кадр group / group_update_result).
+    String? groupTitle;
+    final chats = ref.watch(chatsProvider).value ?? const <Chat>[];
+    for (final c in chats) {
+      if (c.chatId == widget.chatId) {
+        if (membersJson == null || membersJson.isEmpty) {
           membersJson = c.membersJson;
-          break;
         }
+        if (c.title.isNotEmpty) groupTitle = c.title;
+        break;
       }
     }
     final members = (membersJson ?? '')
@@ -1415,7 +1421,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     // название из chat_id без префикса (grp:team → «team»); fallback — title.
     final title = opponentId != null
         ? displayNameOf(profiles, opponentId)
-        : (widget.title ?? groupNameOf(widget.chatId));
+        : (groupTitle ?? widget.title ?? groupNameOf(widget.chatId));
 
     // В группе «онлайн» — если в сети хотя бы один участник (кроме меня).
     final groupOnline = isGroup &&
@@ -1436,14 +1442,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Аватарка собеседника в шапке чата; у группы — иконка группы.
+            // Аватарка собеседника в шапке чата; у группы — аватарка группы
+            // (тап по ней меняет аватарку, как в профиле).
             if (opponentId != null) ...[
               UserAvatar(clientId: opponentId, radius: 16),
               const SizedBox(width: 8),
             ] else if (isGroup) ...[
-              const CircleAvatar(
-                radius: 16,
-                child: Icon(Icons.group, size: 18),
+              GestureDetector(
+                onTap: _uploading ? null : _pickAndUploadGroupAvatar,
+                child: GroupAvatar(chatId: widget.chatId, radius: 16),
               ),
               const SizedBox(width: 8),
             ],
@@ -1478,16 +1485,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                     )
                   else if (groupSubtitle != null)
                     // Группа: число участников; зелёным, если кто-то онлайн.
-                    Text(
-                      groupSubtitle,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: groupOnline
-                            ? Colors.green
-                            : (isDark ? _darkPreview : Colors.black54),
+                    // Тап открывает список участников с их статусом.
+                    GestureDetector(
+                      onTap: () => _showMembersSheet(members),
+                      child: Text(
+                        groupSubtitle,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: groupOnline
+                              ? Colors.green
+                              : (isDark ? _darkPreview : Colors.black54),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
                 ],
               ),
@@ -1495,6 +1506,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
           ],
         ),
         actions: [
+          // Карандаш — редактирование группы (название и аватарка),
+          // левее «урны» (очистка локальной истории).
+          if (isGroup)
+            IconButton(
+              icon: const Icon(Icons.edit),
+              tooltip: 'Редактировать группу',
+              onPressed: () => _showGroupEditSheet(title),
+            ),
           IconButton(
             icon: const Icon(Icons.delete_outline),
             tooltip: 'Очистить чат',
@@ -1773,6 +1792,237 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
         ],
       ),
     );
+  }
+
+  /// Bottom sheet со списком участников группы: аватарка, имя и статус
+  /// (в сети / был(а) X назад). Текущий пользователь всегда первым.
+  Future<void> _showMembersSheet(List<String> members) async {
+    final myId = _myId();
+    // Себя ставим в начало списка, остальных — в исходном порядке.
+    final ordered = [
+      if (members.contains(myId)) myId,
+      ...members.where((m) => m != myId),
+    ];
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    participantsLabel(members.length),
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: ordered.length,
+                  itemBuilder: (c, i) {
+                    final id = ordered[i];
+                    final info = ref.watch(presenceProvider)[id];
+                    final online = info?.online ?? false;
+                    final lastSeen = info?.lastSeen ?? 0;
+                    final name = displayNameOf(_profiles(), id);
+                    return ListTile(
+                      leading: UserAvatar(clientId: id, radius: 20),
+                      title: Text(
+                        name,
+                        style: const TextStyle(fontSize: 20),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        presenceStatusText(online: online, lastSeen: lastSeen),
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: online
+                              ? Colors.green
+                              : (isDark ? _darkPreview : Colors.black54),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Bottom sheet редактирования группы (по образцу экрана профиля):
+  /// «Изменить название» и «Сменить аватарку».
+  Future<void> _showGroupEditSheet(String currentTitle) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Редактировать группу',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.edit),
+                title: const Text('Изменить название',
+                    style: TextStyle(fontSize: 20)),
+                onTap: () => Navigator.pop(ctx, 'title'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_camera),
+                title: const Text('Сменить аватарку',
+                    style: TextStyle(fontSize: 20)),
+                onTap: () => Navigator.pop(ctx, 'avatar'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (!mounted || action == null) return;
+    if (action == 'title') {
+      await _editGroupName(currentTitle);
+    } else if (action == 'avatar') {
+      await _pickAndUploadGroupAvatar();
+    }
+  }
+
+  /// Диалог смены названия группы (по образцу смены имени в профиле).
+  /// Валидация: 1–64 символа после trim. Отправляем кадр `group_update`,
+  /// локально название обновится по `group_update_result`/`group`.
+  Future<void> _editGroupName(String current) async {
+    final controller = TextEditingController(text: current);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Название группы'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 64,
+          decoration: const InputDecoration(hintText: 'Название группы'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    if (result == null) return;
+    if (!mounted) return;
+
+    if (result.isEmpty || result.length > 64) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Название должно быть от 1 до 64 символов'),
+        ),
+      );
+      return;
+    }
+    if (result == current) return;
+
+    final ok = ref
+        .read(wsClientProvider)
+        .sendGroupUpdate(chatId: widget.chatId, title: result);
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Нет соединения с сервером')),
+      );
+    }
+  }
+
+  /// Смена аватарки группы: выбор файла → кроп 512×512 → загрузка
+  /// (`PUT /avatar?chat_id=...`). Локально версия обновится по кадру `group`.
+  Future<void> _pickAndUploadGroupAvatar() async {
+    if (_uploading) return;
+
+    // 1. Выбор файла (как в профиле: фильтр по расширениям в обоих регистрах).
+    XFile? picked;
+    try {
+      picked = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'Изображения',
+            extensions: [
+              'jpg', 'jpeg', 'png',
+              'JPG', 'JPEG', 'PNG',
+            ],
+          ),
+        ],
+      );
+    } catch (_) {
+      return;
+    }
+    if (picked == null) return;
+    if (!mounted) return;
+
+    // 2. Кроп: пользователь двигает/масштабирует, получаем JPEG 512×512.
+    final cropped = await Navigator.of(context).push<Uint8List>(
+      MaterialPageRoute(
+        builder: (_) => AvatarCropper(file: File(picked!.path)),
+      ),
+    );
+    if (cropped == null || !mounted) return;
+
+    // 3. Загрузка на сервер (аватарка группы).
+    final token = await _token();
+    if (token == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Нет токена авторизации')),
+        );
+      }
+      return;
+    }
+
+    setState(() => _uploading = true);
+    final version = await AvatarService(
+      token: token,
+    ).upload(cropped, chatId: widget.chatId);
+    if (!mounted) return;
+    setState(() => _uploading = false);
+
+    if (version == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось загрузить аватарку группы')),
+      );
+      return;
+    }
+    // Сразу пишем версию в локальную БД, не дожидаясь кадра group:
+    // так аватарка обновится мгновенно и не потеряется, если кадр не дойдёт.
+    final db = ref.read(databaseProvider);
+    if (db != null) {
+      await db.updateChatMeta(widget.chatId, avatarVersion: version);
+    }
   }
 
   IconData _statusIcon(String status) {

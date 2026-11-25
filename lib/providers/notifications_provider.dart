@@ -149,6 +149,9 @@ class NotificationNotifier extends Notifier<BannerData?> {
       ref.read(profilesProvider).value ?? const {},
       from,
     );
+    // Название группы: сразу показываем фоллбек из chat_id (`grp:team` →
+    // «team»), а если в локальной БД есть заданное участниками имя — ниже
+    // подменяем его, не дожидаясь чтения из БД.
     state = BannerData(
       chatId: chatId,
       from: from,
@@ -157,8 +160,8 @@ class NotificationNotifier extends Notifier<BannerData?> {
       groupName: isGroup ? _groupNameOf(chatId) : null,
     );
 
-    // Участников подтягиваем из локальной БД (если чат уже известен) —
-    // чтобы открыть чат из баннера с правильной шапкой.
+    // Участников и название группы подтягиваем из локальной БД (если чат
+    // уже известен) — чтобы открыть чат из баннера с правильной шапкой.
     final db = ref.read(databaseProvider);
     if (db != null) {
       unawaited(
@@ -173,7 +176,10 @@ class NotificationNotifier extends Notifier<BannerData?> {
             fromName: fromName,
             text: text,
             membersJson: c.membersJson,
-            groupName: isGroup ? _groupNameOf(chatId) : null,
+            // Заданное участниками имя группы; фоллбек — из chat_id.
+            groupName: isGroup
+                ? (c.title.isNotEmpty ? c.title : _groupNameOf(chatId))
+                : null,
           );
         }),
       );

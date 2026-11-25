@@ -167,6 +167,12 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       case 'profile_update_result':
         await _handleProfileUpdateResult(frame);
         break;
+      case 'group':
+        await _handleGroup(frame);
+        break;
+      case 'group_update_result':
+        await _handleGroupUpdateResult(frame);
+        break;
       case 'error':
         _handleError(frame);
         break;
@@ -192,7 +198,16 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
           .map((e) => e as String)
           .toList();
       final lastSeq = (c['last_seq'] as int?) ?? 0;
-      await db.upsertChat(chatId, members, lastSeq);
+      // Название и аватарка группы (для 1:1 сервер их не присылает).
+      final title = (c['title'] as String?) ?? '';
+      final avatarVersion = (c['avatar_version'] as String?) ?? '';
+      await db.upsertChat(
+        chatId,
+        members,
+        lastSeq,
+        title: title,
+        avatarVersion: avatarVersion,
+      );
 
       final p = c['presence'] as Map<String, dynamic>? ?? {};
       for (final e in p.entries) {
@@ -418,6 +433,44 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       clientId: me,
       displayName: name,
       avatarVersion: existing?.avatarVersion ?? '',
+    );
+  }
+
+  /// Кадр `group` — изменилось название/аватарка группы (PROTOCOL.md §4.10).
+  /// Пустые поля означают «не менять» — не затираем локальные данные.
+  Future<void> _handleGroup(Map<String, dynamic> frame) async {
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    final chatId = frame['chat_id'] as String?;
+    if (chatId == null) return;
+    final title = frame['title'] as String?;
+    final avatarVersion = frame['avatar_version'] as String?;
+    await db.updateChatMeta(
+      chatId,
+      title: (title != null && title.isNotEmpty) ? title : null,
+      avatarVersion: (avatarVersion != null && avatarVersion.isNotEmpty)
+          ? avatarVersion
+          : null,
+    );
+  }
+
+  /// Результат смены названия/аватарки группы. При успехе сразу обновляем
+  /// локальный чат, чтобы UI показал новое название, не дожидаясь кадра
+  /// `group` (он тоже придёт — обновление идемпотентно).
+  Future<void> _handleGroupUpdateResult(Map<String, dynamic> frame) async {
+    if ((frame['status'] as String?) != 'ok') return;
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    final chatId = frame['chat_id'] as String?;
+    if (chatId == null) return;
+    final title = frame['title'] as String?;
+    final avatarVersion = frame['avatar_version'] as String?;
+    await db.updateChatMeta(
+      chatId,
+      title: (title != null && title.isNotEmpty) ? title : null,
+      avatarVersion: (avatarVersion != null && avatarVersion.isNotEmpty)
+          ? avatarVersion
+          : null,
     );
   }
 

@@ -12,6 +12,7 @@ import '../providers/presence_provider.dart';
 import '../providers/profiles_provider.dart';
 import '../providers/unread_provider.dart';
 import '../services/video_thumb.dart';
+import '../widgets/group_avatar.dart';
 import '../widgets/user_avatar.dart';
 import 'chat_screen.dart';
 import 'profile_screen.dart';
@@ -190,12 +191,10 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                   lastMsg.seq > myUpTo;
 
               return ListTile(
-                // Аватарка: у группы — иконка, у личного чата — собеседник.
+                // Аватарка: у группы — аватарка группы (или иконка),
+                // у личного чата — собеседник.
                 leading: group
-                    ? const CircleAvatar(
-                        radius: 20,
-                        child: Icon(Icons.group, size: 22),
-                      )
+                    ? GroupAvatar(chatId: chat.chatId, radius: 20)
                     : UserAvatar(clientId: opponent, radius: 20),
                 title: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -515,6 +514,9 @@ String chatTitleOf(
   Map<String, Profile> profiles,
 ) {
   if (isGroupChat(chat)) {
+    // Название группы, заданное участниками (кадр group/group_update_result),
+    // хранится в chats.title. Если ещё не задано — берём из chat_id.
+    if (chat.title.isNotEmpty) return chat.title;
     return groupNameOf(chat.chatId);
   }
   return displayNameOf(profiles, opponentId(chat, myId));

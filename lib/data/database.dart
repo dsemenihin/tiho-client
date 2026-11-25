@@ -11,6 +11,10 @@ class Chats extends Table {
   TextColumn get chatId => text()();
   TextColumn get membersJson => text()();
   IntColumn get lastSeq => integer().withDefault(const Constant(0))();
+  // Название группы (для 1:1 пусто) — из auth_ok.chats[].title и кадра group.
+  TextColumn get title => text().withDefault(const Constant(''))();
+  // Версия аватарки группы (sha256) — из auth_ok.chats[].avatar_version.
+  TextColumn get avatarVersion => text().withDefault(const Constant(''))();
 
   @override
   Set<Column> get primaryKey => {chatId};
@@ -92,7 +96,7 @@ class AppDatabase extends _$AppDatabase {
   final String clientId;
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => destructiveFallback;
@@ -105,13 +109,39 @@ class AppDatabase extends _$AppDatabase {
         .getSingleOrNull();
   }
 
-  Future<void> upsertChat(String chatId, List<String> members, int lastSeq) {
+  Future<void> upsertChat(
+    String chatId,
+    List<String> members,
+    int lastSeq, {
+    String title = '',
+    String avatarVersion = '',
+  }) {
     return into(chats).insertOnConflictUpdate(
       ChatsCompanion.insert(
         chatId: chatId,
         membersJson: members.join(','),
         lastSeq: Value(lastSeq),
+        title: Value(title),
+        avatarVersion: Value(avatarVersion),
       ),
+    );
+  }
+
+  /// Обновляет название и/или версию аватарки группы (кадр `group`).
+  /// Пустая строка означает «не менять» — чтобы не затирать данные.
+  Future<void> updateChatMeta(
+    String chatId, {
+    String? title,
+    String? avatarVersion,
+  }) {
+    final companion = ChatsCompanion(
+      title: title == null ? const Value.absent() : Value(title),
+      avatarVersion: avatarVersion == null
+          ? const Value.absent()
+          : Value(avatarVersion),
+    );
+    return (update(chats)..where((t) => t.chatId.equals(chatId))).write(
+      companion,
     );
   }
 

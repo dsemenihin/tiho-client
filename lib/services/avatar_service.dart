@@ -67,11 +67,17 @@ class AvatarService {
   }
 
   /// Загрузить аватарку на сервер (`PUT /avatar`).
+  /// [chatId] != null — аватарка группы (`PUT /avatar?chat_id=...`).
   /// Возвращает `avatar_version` (sha256) или null при ошибке.
-  Future<String?> upload(Uint8List jpegBytes) async {
+  Future<String?> upload(Uint8List jpegBytes, {String? chatId}) async {
     try {
+      final uri = chatId == null
+          ? Uri.parse('$_kHttpBase/avatar')
+          : Uri.parse('$_kHttpBase/avatar').replace(
+              queryParameters: {'chat_id': chatId},
+            );
       final resp = await http.put(
-        Uri.parse('$_kHttpBase/avatar'),
+        uri,
         headers: {
           ..._headers,
           'Content-Type': 'image/jpeg',

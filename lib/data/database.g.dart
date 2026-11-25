@@ -40,8 +40,36 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, Chat> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
   @override
-  List<GeneratedColumn> get $columns => [chatId, membersJson, lastSeq];
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _avatarVersionMeta = const VerificationMeta(
+    'avatarVersion',
+  );
+  @override
+  late final GeneratedColumn<String> avatarVersion = GeneratedColumn<String>(
+    'avatar_version',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    chatId,
+    membersJson,
+    lastSeq,
+    title,
+    avatarVersion,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -79,6 +107,21 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, Chat> {
         lastSeq.isAcceptableOrUnknown(data['last_seq']!, _lastSeqMeta),
       );
     }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    }
+    if (data.containsKey('avatar_version')) {
+      context.handle(
+        _avatarVersionMeta,
+        avatarVersion.isAcceptableOrUnknown(
+          data['avatar_version']!,
+          _avatarVersionMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -100,6 +143,14 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, Chat> {
         DriftSqlType.int,
         data['${effectivePrefix}last_seq'],
       )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      avatarVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}avatar_version'],
+      )!,
     );
   }
 
@@ -113,10 +164,14 @@ class Chat extends DataClass implements Insertable<Chat> {
   final String chatId;
   final String membersJson;
   final int lastSeq;
+  final String title;
+  final String avatarVersion;
   const Chat({
     required this.chatId,
     required this.membersJson,
     required this.lastSeq,
+    required this.title,
+    required this.avatarVersion,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -124,6 +179,8 @@ class Chat extends DataClass implements Insertable<Chat> {
     map['chat_id'] = Variable<String>(chatId);
     map['members_json'] = Variable<String>(membersJson);
     map['last_seq'] = Variable<int>(lastSeq);
+    map['title'] = Variable<String>(title);
+    map['avatar_version'] = Variable<String>(avatarVersion);
     return map;
   }
 
@@ -132,6 +189,8 @@ class Chat extends DataClass implements Insertable<Chat> {
       chatId: Value(chatId),
       membersJson: Value(membersJson),
       lastSeq: Value(lastSeq),
+      title: Value(title),
+      avatarVersion: Value(avatarVersion),
     );
   }
 
@@ -144,6 +203,8 @@ class Chat extends DataClass implements Insertable<Chat> {
       chatId: serializer.fromJson<String>(json['chatId']),
       membersJson: serializer.fromJson<String>(json['membersJson']),
       lastSeq: serializer.fromJson<int>(json['lastSeq']),
+      title: serializer.fromJson<String>(json['title']),
+      avatarVersion: serializer.fromJson<String>(json['avatarVersion']),
     );
   }
   @override
@@ -153,13 +214,23 @@ class Chat extends DataClass implements Insertable<Chat> {
       'chatId': serializer.toJson<String>(chatId),
       'membersJson': serializer.toJson<String>(membersJson),
       'lastSeq': serializer.toJson<int>(lastSeq),
+      'title': serializer.toJson<String>(title),
+      'avatarVersion': serializer.toJson<String>(avatarVersion),
     };
   }
 
-  Chat copyWith({String? chatId, String? membersJson, int? lastSeq}) => Chat(
+  Chat copyWith({
+    String? chatId,
+    String? membersJson,
+    int? lastSeq,
+    String? title,
+    String? avatarVersion,
+  }) => Chat(
     chatId: chatId ?? this.chatId,
     membersJson: membersJson ?? this.membersJson,
     lastSeq: lastSeq ?? this.lastSeq,
+    title: title ?? this.title,
+    avatarVersion: avatarVersion ?? this.avatarVersion,
   );
   Chat copyWithCompanion(ChatsCompanion data) {
     return Chat(
@@ -168,6 +239,10 @@ class Chat extends DataClass implements Insertable<Chat> {
           ? data.membersJson.value
           : this.membersJson,
       lastSeq: data.lastSeq.present ? data.lastSeq.value : this.lastSeq,
+      title: data.title.present ? data.title.value : this.title,
+      avatarVersion: data.avatarVersion.present
+          ? data.avatarVersion.value
+          : this.avatarVersion,
     );
   }
 
@@ -176,37 +251,48 @@ class Chat extends DataClass implements Insertable<Chat> {
     return (StringBuffer('Chat(')
           ..write('chatId: $chatId, ')
           ..write('membersJson: $membersJson, ')
-          ..write('lastSeq: $lastSeq')
+          ..write('lastSeq: $lastSeq, ')
+          ..write('title: $title, ')
+          ..write('avatarVersion: $avatarVersion')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(chatId, membersJson, lastSeq);
+  int get hashCode =>
+      Object.hash(chatId, membersJson, lastSeq, title, avatarVersion);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is Chat &&
           other.chatId == this.chatId &&
           other.membersJson == this.membersJson &&
-          other.lastSeq == this.lastSeq);
+          other.lastSeq == this.lastSeq &&
+          other.title == this.title &&
+          other.avatarVersion == this.avatarVersion);
 }
 
 class ChatsCompanion extends UpdateCompanion<Chat> {
   final Value<String> chatId;
   final Value<String> membersJson;
   final Value<int> lastSeq;
+  final Value<String> title;
+  final Value<String> avatarVersion;
   final Value<int> rowid;
   const ChatsCompanion({
     this.chatId = const Value.absent(),
     this.membersJson = const Value.absent(),
     this.lastSeq = const Value.absent(),
+    this.title = const Value.absent(),
+    this.avatarVersion = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ChatsCompanion.insert({
     required String chatId,
     required String membersJson,
     this.lastSeq = const Value.absent(),
+    this.title = const Value.absent(),
+    this.avatarVersion = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : chatId = Value(chatId),
        membersJson = Value(membersJson);
@@ -214,12 +300,16 @@ class ChatsCompanion extends UpdateCompanion<Chat> {
     Expression<String>? chatId,
     Expression<String>? membersJson,
     Expression<int>? lastSeq,
+    Expression<String>? title,
+    Expression<String>? avatarVersion,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
       if (chatId != null) 'chat_id': chatId,
       if (membersJson != null) 'members_json': membersJson,
       if (lastSeq != null) 'last_seq': lastSeq,
+      if (title != null) 'title': title,
+      if (avatarVersion != null) 'avatar_version': avatarVersion,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -228,12 +318,16 @@ class ChatsCompanion extends UpdateCompanion<Chat> {
     Value<String>? chatId,
     Value<String>? membersJson,
     Value<int>? lastSeq,
+    Value<String>? title,
+    Value<String>? avatarVersion,
     Value<int>? rowid,
   }) {
     return ChatsCompanion(
       chatId: chatId ?? this.chatId,
       membersJson: membersJson ?? this.membersJson,
       lastSeq: lastSeq ?? this.lastSeq,
+      title: title ?? this.title,
+      avatarVersion: avatarVersion ?? this.avatarVersion,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -250,6 +344,12 @@ class ChatsCompanion extends UpdateCompanion<Chat> {
     if (lastSeq.present) {
       map['last_seq'] = Variable<int>(lastSeq.value);
     }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (avatarVersion.present) {
+      map['avatar_version'] = Variable<String>(avatarVersion.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -262,6 +362,8 @@ class ChatsCompanion extends UpdateCompanion<Chat> {
           ..write('chatId: $chatId, ')
           ..write('membersJson: $membersJson, ')
           ..write('lastSeq: $lastSeq, ')
+          ..write('title: $title, ')
+          ..write('avatarVersion: $avatarVersion, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -2728,6 +2830,8 @@ typedef $$ChatsTableCreateCompanionBuilder =
       required String chatId,
       required String membersJson,
       Value<int> lastSeq,
+      Value<String> title,
+      Value<String> avatarVersion,
       Value<int> rowid,
     });
 typedef $$ChatsTableUpdateCompanionBuilder =
@@ -2735,6 +2839,8 @@ typedef $$ChatsTableUpdateCompanionBuilder =
       Value<String> chatId,
       Value<String> membersJson,
       Value<int> lastSeq,
+      Value<String> title,
+      Value<String> avatarVersion,
       Value<int> rowid,
     });
 
@@ -2758,6 +2864,16 @@ class $$ChatsTableFilterComposer extends Composer<_$AppDatabase, $ChatsTable> {
 
   ColumnFilters<int> get lastSeq => $composableBuilder(
     column: $table.lastSeq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get avatarVersion => $composableBuilder(
+    column: $table.avatarVersion,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -2785,6 +2901,16 @@ class $$ChatsTableOrderingComposer
     column: $table.lastSeq,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get avatarVersion => $composableBuilder(
+    column: $table.avatarVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ChatsTableAnnotationComposer
@@ -2806,6 +2932,14 @@ class $$ChatsTableAnnotationComposer
 
   GeneratedColumn<int> get lastSeq =>
       $composableBuilder(column: $table.lastSeq, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get avatarVersion => $composableBuilder(
+    column: $table.avatarVersion,
+    builder: (column) => column,
+  );
 }
 
 class $$ChatsTableTableManager
@@ -2839,11 +2973,15 @@ class $$ChatsTableTableManager
                 Value<String> chatId = const Value.absent(),
                 Value<String> membersJson = const Value.absent(),
                 Value<int> lastSeq = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> avatarVersion = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChatsCompanion(
                 chatId: chatId,
                 membersJson: membersJson,
                 lastSeq: lastSeq,
+                title: title,
+                avatarVersion: avatarVersion,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -2851,11 +2989,15 @@ class $$ChatsTableTableManager
                 required String chatId,
                 required String membersJson,
                 Value<int> lastSeq = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> avatarVersion = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChatsCompanion.insert(
                 chatId: chatId,
                 membersJson: membersJson,
                 lastSeq: lastSeq,
+                title: title,
+                avatarVersion: avatarVersion,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

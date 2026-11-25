@@ -188,6 +188,25 @@ class WsClient {
     return send({'type': 'profile_update', 'display_name': displayName});
   }
 
+  /// Смена названия и/или аватарки группы (PROTOCOL.md §4.10).
+  /// Пустые поля не отправляем — сервер трактует их как «не менять».
+  /// Ответ придёт кадром `group_update_result`.
+  bool sendGroupUpdate({
+    required String chatId,
+    String? title,
+    String? avatarVersion,
+  }) {
+    final frame = <String, dynamic>{
+      'type': 'group_update',
+      'chat_id': chatId,
+    };
+    if (title != null && title.isNotEmpty) frame['title'] = title;
+    if (avatarVersion != null && avatarVersion.isNotEmpty) {
+      frame['avatar_version'] = avatarVersion;
+    }
+    return send(frame);
+  }
+
   Future<void> _closeChannel() async {
     await _sub?.cancel();
     _sub = null;
