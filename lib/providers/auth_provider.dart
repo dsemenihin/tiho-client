@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/avatar_versions.dart';
 import '../data/database.dart';
 import 'data_providers.dart';
 import 'outbox_provider.dart';
@@ -201,12 +202,18 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       // Название и аватарка группы (для 1:1 сервер их не присылает).
       final title = (c['title'] as String?) ?? '';
       final avatarVersion = (c['avatar_version'] as String?) ?? '';
+      // Сначала создаём/обновляем чат (участники, last_seq, название),
+      // затем версию аватарки пишем через слой (fallback на последнюю).
       await db.upsertChat(
         chatId,
         members,
         lastSeq,
         title: title,
-        avatarVersion: avatarVersion,
+      );
+      await setChatVersion(
+        db,
+        chatId: chatId,
+        version: avatarVersion,
       );
 
       final p = c['presence'] as Map<String, dynamic>? ?? {};
@@ -233,10 +240,11 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     for (final raw in profiles) {
       final p = raw as Map<String, dynamic>;
       final pid = p['client_id'] as String;
-      await db.upsertProfile(
+      await setProfileVersion(
+        db,
         clientId: pid,
         displayName: (p['display_name'] as String?) ?? '',
-        avatarVersion: (p['avatar_version'] as String?) ?? '',
+        version: (p['avatar_version'] as String?) ?? '',
       );
       // last_seen — время последней активности (PROTOCOL.md §3.1).
       presence.setLastSeen(pid, (p['last_seen'] as int?) ?? 0);
@@ -411,10 +419,11 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     if (db == null) return;
     final clientId = frame['client_id'] as String?;
     if (clientId == null) return;
-    await db.upsertProfile(
+    await setProfileVersion(
+      db,
       clientId: clientId,
       displayName: (frame['display_name'] as String?) ?? '',
-      avatarVersion: (frame['avatar_version'] as String?) ?? '',
+      version: (frame['avatar_version'] as String?) ?? '',
     );
   }
 
@@ -426,6 +435,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final me = ref.read(clientIdProvider);
     if (db == null || me == null) return;
     final name = (frame['display_name'] as String?) ?? '';
+    // Версию аватарки не трогаем: кадр несёт только имя.
     final existing = await (db.select(db.profiles)
           ..where((t) => t.clientId.equals(me)))
         .getSingleOrNull();
@@ -433,6 +443,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       clientId: me,
       displayName: name,
       avatarVersion: existing?.avatarVersion ?? '',
+      lastKnownAvatarVersion: existing?.lastKnownAvatarVersion ?? '',
     );
   }
 
@@ -445,12 +456,11 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     if (chatId == null) return;
     final title = frame['title'] as String?;
     final avatarVersion = frame['avatar_version'] as String?;
-    await db.updateChatMeta(
-      chatId,
+    await setChatVersion(
+      db,
+      chatId: chatId,
       title: (title != null && title.isNotEmpty) ? title : null,
-      avatarVersion: (avatarVersion != null && avatarVersion.isNotEmpty)
-          ? avatarVersion
-          : null,
+      version: avatarVersion,
     );
   }
 
@@ -465,12 +475,11 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     if (chatId == null) return;
     final title = frame['title'] as String?;
     final avatarVersion = frame['avatar_version'] as String?;
-    await db.updateChatMeta(
-      chatId,
+    await setChatVersion(
+      db,
+      chatId: chatId,
       title: (title != null && title.isNotEmpty) ? title : null,
-      avatarVersion: (avatarVersion != null && avatarVersion.isNotEmpty)
-          ? avatarVersion
-          : null,
+      version: avatarVersion,
     );
   }
 

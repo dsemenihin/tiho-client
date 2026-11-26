@@ -100,6 +100,58 @@ class AvatarService {
     }
   }
 
+  /// Суммарный размер всех файлов аватарок в кэше (в байтах).
+  Future<int> cacheSizeBytes() async {
+    try {
+      final dir = await _cacheDir();
+      var total = 0;
+      await for (final e in dir.list()) {
+        if (e is File && e.path.endsWith('.jpg')) {
+          total += await e.length();
+        }
+      }
+      return total;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Удаляет из кэша «мёртвые» аватарки — файлы, чьей версии нет в
+  /// [liveVersions]. Трогает только файлы вида `<sha256>.jpg`, остальное
+  /// (чужие/непонятные файлы) не удаляет.
+  ///
+  /// Возвращает число удалённых файлов и освобождённые байты.
+  Future<({int deleted, int freedBytes})> clearUnused(
+    Set<String> liveVersions,
+  ) async {
+    var deleted = 0;
+    var freed = 0;
+    try {
+      final dir = await _cacheDir();
+      // Имя файла аватарки: 64 hex-символа + ".jpg".
+      final nameRe = RegExp(r'^([0-9a-f]{64})\.jpg$');
+      await for (final e in dir.list()) {
+        if (e is! File) continue;
+        final name = p.basename(e.path);
+        final m = nameRe.firstMatch(name);
+        if (m == null) continue;
+        final version = m.group(1)!;
+        if (liveVersions.contains(version)) continue;
+        try {
+          final size = await e.length();
+          await e.delete();
+          deleted++;
+          freed += size;
+        } catch (_) {
+          // Не смогли удалить один файл — продолжаем с остальными.
+        }
+      }
+    } catch (_) {
+      // Каталог недоступен — возвращаем то, что успели.
+    }
+    return (deleted: deleted, freedBytes: freed);
+  }
+
   /// Скачать аватарку по версии в кэш. Возвращает локальный путь или null.
   Future<String?> download(String version) async {
     if (version.isEmpty) return null;

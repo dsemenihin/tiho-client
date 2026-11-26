@@ -16,6 +16,7 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
+import '../data/avatar_versions.dart';
 import '../data/database.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
@@ -35,7 +36,8 @@ import '../widgets/avatar_cropper.dart';
 import '../widgets/group_avatar.dart';
 import '../widgets/link_preview_card.dart';
 import '../widgets/user_avatar.dart';
-import 'chat_list_screen.dart' show chatsProvider, groupNameOf;
+import 'chat_list_screen.dart'
+    show chatsProvider, groupNameOf, isGroupChat, chatTitleOf;
 import 'image_full_screen.dart';
 import 'video_bubble.dart';
 
@@ -1020,6 +1022,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
           itemBuilder: (c, i) {
             final chat = chats[i];
             final myId = _myId();
+            final group = isGroupChat(chat);
             final opponent = chat.membersJson
                 .split(',')
                 .firstWhere(
@@ -1027,9 +1030,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                   orElse: () => chat.chatId,
                 );
             return ListTile(
-              leading: const Icon(Icons.chat),
+              // Группа — аватарка группы, личный чат — аватарка собеседника.
+              leading: group
+                  ? GroupAvatar(chatId: chat.chatId, radius: 20)
+                  : UserAvatar(clientId: opponent, radius: 20),
               title: Text(
-                displayNameOf(_profiles(), opponent),
+                // Для группы — название группы, для личного — имя собеседника.
+                chatTitleOf(chat, myId, _profiles()),
                 style: const TextStyle(fontSize: 20),
               ),
               onTap: () {
@@ -2021,7 +2028,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     // так аватарка обновится мгновенно и не потеряется, если кадр не дойдёт.
     final db = ref.read(databaseProvider);
     if (db != null) {
-      await db.updateChatMeta(widget.chatId, avatarVersion: version);
+      // Через слой: непустая версия обновит и «последнюю известную».
+      await setChatVersion(db, chatId: widget.chatId, version: version);
     }
   }
 

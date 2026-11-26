@@ -62,6 +62,18 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, Chat> {
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _lastKnownAvatarVersionMeta =
+      const VerificationMeta('lastKnownAvatarVersion');
+  @override
+  late final GeneratedColumn<String> lastKnownAvatarVersion =
+      GeneratedColumn<String>(
+        'last_known_avatar_version',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant(''),
+      );
   @override
   List<GeneratedColumn> get $columns => [
     chatId,
@@ -69,6 +81,7 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, Chat> {
     lastSeq,
     title,
     avatarVersion,
+    lastKnownAvatarVersion,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -122,6 +135,15 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, Chat> {
         ),
       );
     }
+    if (data.containsKey('last_known_avatar_version')) {
+      context.handle(
+        _lastKnownAvatarVersionMeta,
+        lastKnownAvatarVersion.isAcceptableOrUnknown(
+          data['last_known_avatar_version']!,
+          _lastKnownAvatarVersionMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -151,6 +173,10 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, Chat> {
         DriftSqlType.string,
         data['${effectivePrefix}avatar_version'],
       )!,
+      lastKnownAvatarVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_known_avatar_version'],
+      )!,
     );
   }
 
@@ -166,12 +192,14 @@ class Chat extends DataClass implements Insertable<Chat> {
   final int lastSeq;
   final String title;
   final String avatarVersion;
+  final String lastKnownAvatarVersion;
   const Chat({
     required this.chatId,
     required this.membersJson,
     required this.lastSeq,
     required this.title,
     required this.avatarVersion,
+    required this.lastKnownAvatarVersion,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -181,6 +209,7 @@ class Chat extends DataClass implements Insertable<Chat> {
     map['last_seq'] = Variable<int>(lastSeq);
     map['title'] = Variable<String>(title);
     map['avatar_version'] = Variable<String>(avatarVersion);
+    map['last_known_avatar_version'] = Variable<String>(lastKnownAvatarVersion);
     return map;
   }
 
@@ -191,6 +220,7 @@ class Chat extends DataClass implements Insertable<Chat> {
       lastSeq: Value(lastSeq),
       title: Value(title),
       avatarVersion: Value(avatarVersion),
+      lastKnownAvatarVersion: Value(lastKnownAvatarVersion),
     );
   }
 
@@ -205,6 +235,9 @@ class Chat extends DataClass implements Insertable<Chat> {
       lastSeq: serializer.fromJson<int>(json['lastSeq']),
       title: serializer.fromJson<String>(json['title']),
       avatarVersion: serializer.fromJson<String>(json['avatarVersion']),
+      lastKnownAvatarVersion: serializer.fromJson<String>(
+        json['lastKnownAvatarVersion'],
+      ),
     );
   }
   @override
@@ -216,6 +249,9 @@ class Chat extends DataClass implements Insertable<Chat> {
       'lastSeq': serializer.toJson<int>(lastSeq),
       'title': serializer.toJson<String>(title),
       'avatarVersion': serializer.toJson<String>(avatarVersion),
+      'lastKnownAvatarVersion': serializer.toJson<String>(
+        lastKnownAvatarVersion,
+      ),
     };
   }
 
@@ -225,12 +261,15 @@ class Chat extends DataClass implements Insertable<Chat> {
     int? lastSeq,
     String? title,
     String? avatarVersion,
+    String? lastKnownAvatarVersion,
   }) => Chat(
     chatId: chatId ?? this.chatId,
     membersJson: membersJson ?? this.membersJson,
     lastSeq: lastSeq ?? this.lastSeq,
     title: title ?? this.title,
     avatarVersion: avatarVersion ?? this.avatarVersion,
+    lastKnownAvatarVersion:
+        lastKnownAvatarVersion ?? this.lastKnownAvatarVersion,
   );
   Chat copyWithCompanion(ChatsCompanion data) {
     return Chat(
@@ -243,6 +282,9 @@ class Chat extends DataClass implements Insertable<Chat> {
       avatarVersion: data.avatarVersion.present
           ? data.avatarVersion.value
           : this.avatarVersion,
+      lastKnownAvatarVersion: data.lastKnownAvatarVersion.present
+          ? data.lastKnownAvatarVersion.value
+          : this.lastKnownAvatarVersion,
     );
   }
 
@@ -253,14 +295,21 @@ class Chat extends DataClass implements Insertable<Chat> {
           ..write('membersJson: $membersJson, ')
           ..write('lastSeq: $lastSeq, ')
           ..write('title: $title, ')
-          ..write('avatarVersion: $avatarVersion')
+          ..write('avatarVersion: $avatarVersion, ')
+          ..write('lastKnownAvatarVersion: $lastKnownAvatarVersion')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(chatId, membersJson, lastSeq, title, avatarVersion);
+  int get hashCode => Object.hash(
+    chatId,
+    membersJson,
+    lastSeq,
+    title,
+    avatarVersion,
+    lastKnownAvatarVersion,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -269,7 +318,8 @@ class Chat extends DataClass implements Insertable<Chat> {
           other.membersJson == this.membersJson &&
           other.lastSeq == this.lastSeq &&
           other.title == this.title &&
-          other.avatarVersion == this.avatarVersion);
+          other.avatarVersion == this.avatarVersion &&
+          other.lastKnownAvatarVersion == this.lastKnownAvatarVersion);
 }
 
 class ChatsCompanion extends UpdateCompanion<Chat> {
@@ -278,6 +328,7 @@ class ChatsCompanion extends UpdateCompanion<Chat> {
   final Value<int> lastSeq;
   final Value<String> title;
   final Value<String> avatarVersion;
+  final Value<String> lastKnownAvatarVersion;
   final Value<int> rowid;
   const ChatsCompanion({
     this.chatId = const Value.absent(),
@@ -285,6 +336,7 @@ class ChatsCompanion extends UpdateCompanion<Chat> {
     this.lastSeq = const Value.absent(),
     this.title = const Value.absent(),
     this.avatarVersion = const Value.absent(),
+    this.lastKnownAvatarVersion = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ChatsCompanion.insert({
@@ -293,6 +345,7 @@ class ChatsCompanion extends UpdateCompanion<Chat> {
     this.lastSeq = const Value.absent(),
     this.title = const Value.absent(),
     this.avatarVersion = const Value.absent(),
+    this.lastKnownAvatarVersion = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : chatId = Value(chatId),
        membersJson = Value(membersJson);
@@ -302,6 +355,7 @@ class ChatsCompanion extends UpdateCompanion<Chat> {
     Expression<int>? lastSeq,
     Expression<String>? title,
     Expression<String>? avatarVersion,
+    Expression<String>? lastKnownAvatarVersion,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -310,6 +364,8 @@ class ChatsCompanion extends UpdateCompanion<Chat> {
       if (lastSeq != null) 'last_seq': lastSeq,
       if (title != null) 'title': title,
       if (avatarVersion != null) 'avatar_version': avatarVersion,
+      if (lastKnownAvatarVersion != null)
+        'last_known_avatar_version': lastKnownAvatarVersion,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -320,6 +376,7 @@ class ChatsCompanion extends UpdateCompanion<Chat> {
     Value<int>? lastSeq,
     Value<String>? title,
     Value<String>? avatarVersion,
+    Value<String>? lastKnownAvatarVersion,
     Value<int>? rowid,
   }) {
     return ChatsCompanion(
@@ -328,6 +385,8 @@ class ChatsCompanion extends UpdateCompanion<Chat> {
       lastSeq: lastSeq ?? this.lastSeq,
       title: title ?? this.title,
       avatarVersion: avatarVersion ?? this.avatarVersion,
+      lastKnownAvatarVersion:
+          lastKnownAvatarVersion ?? this.lastKnownAvatarVersion,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -350,6 +409,11 @@ class ChatsCompanion extends UpdateCompanion<Chat> {
     if (avatarVersion.present) {
       map['avatar_version'] = Variable<String>(avatarVersion.value);
     }
+    if (lastKnownAvatarVersion.present) {
+      map['last_known_avatar_version'] = Variable<String>(
+        lastKnownAvatarVersion.value,
+      );
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -364,6 +428,7 @@ class ChatsCompanion extends UpdateCompanion<Chat> {
           ..write('lastSeq: $lastSeq, ')
           ..write('title: $title, ')
           ..write('avatarVersion: $avatarVersion, ')
+          ..write('lastKnownAvatarVersion: $lastKnownAvatarVersion, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -2568,8 +2633,25 @@ class $ProfilesTable extends Profiles with TableInfo<$ProfilesTable, Profile> {
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _lastKnownAvatarVersionMeta =
+      const VerificationMeta('lastKnownAvatarVersion');
   @override
-  List<GeneratedColumn> get $columns => [clientId, displayName, avatarVersion];
+  late final GeneratedColumn<String> lastKnownAvatarVersion =
+      GeneratedColumn<String>(
+        'last_known_avatar_version',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant(''),
+      );
+  @override
+  List<GeneratedColumn> get $columns => [
+    clientId,
+    displayName,
+    avatarVersion,
+    lastKnownAvatarVersion,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -2608,6 +2690,15 @@ class $ProfilesTable extends Profiles with TableInfo<$ProfilesTable, Profile> {
         ),
       );
     }
+    if (data.containsKey('last_known_avatar_version')) {
+      context.handle(
+        _lastKnownAvatarVersionMeta,
+        lastKnownAvatarVersion.isAcceptableOrUnknown(
+          data['last_known_avatar_version']!,
+          _lastKnownAvatarVersionMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -2629,6 +2720,10 @@ class $ProfilesTable extends Profiles with TableInfo<$ProfilesTable, Profile> {
         DriftSqlType.string,
         data['${effectivePrefix}avatar_version'],
       )!,
+      lastKnownAvatarVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_known_avatar_version'],
+      )!,
     );
   }
 
@@ -2642,10 +2737,12 @@ class Profile extends DataClass implements Insertable<Profile> {
   final String clientId;
   final String displayName;
   final String avatarVersion;
+  final String lastKnownAvatarVersion;
   const Profile({
     required this.clientId,
     required this.displayName,
     required this.avatarVersion,
+    required this.lastKnownAvatarVersion,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2653,6 +2750,7 @@ class Profile extends DataClass implements Insertable<Profile> {
     map['client_id'] = Variable<String>(clientId);
     map['display_name'] = Variable<String>(displayName);
     map['avatar_version'] = Variable<String>(avatarVersion);
+    map['last_known_avatar_version'] = Variable<String>(lastKnownAvatarVersion);
     return map;
   }
 
@@ -2661,6 +2759,7 @@ class Profile extends DataClass implements Insertable<Profile> {
       clientId: Value(clientId),
       displayName: Value(displayName),
       avatarVersion: Value(avatarVersion),
+      lastKnownAvatarVersion: Value(lastKnownAvatarVersion),
     );
   }
 
@@ -2673,6 +2772,9 @@ class Profile extends DataClass implements Insertable<Profile> {
       clientId: serializer.fromJson<String>(json['clientId']),
       displayName: serializer.fromJson<String>(json['displayName']),
       avatarVersion: serializer.fromJson<String>(json['avatarVersion']),
+      lastKnownAvatarVersion: serializer.fromJson<String>(
+        json['lastKnownAvatarVersion'],
+      ),
     );
   }
   @override
@@ -2682,6 +2784,9 @@ class Profile extends DataClass implements Insertable<Profile> {
       'clientId': serializer.toJson<String>(clientId),
       'displayName': serializer.toJson<String>(displayName),
       'avatarVersion': serializer.toJson<String>(avatarVersion),
+      'lastKnownAvatarVersion': serializer.toJson<String>(
+        lastKnownAvatarVersion,
+      ),
     };
   }
 
@@ -2689,10 +2794,13 @@ class Profile extends DataClass implements Insertable<Profile> {
     String? clientId,
     String? displayName,
     String? avatarVersion,
+    String? lastKnownAvatarVersion,
   }) => Profile(
     clientId: clientId ?? this.clientId,
     displayName: displayName ?? this.displayName,
     avatarVersion: avatarVersion ?? this.avatarVersion,
+    lastKnownAvatarVersion:
+        lastKnownAvatarVersion ?? this.lastKnownAvatarVersion,
   );
   Profile copyWithCompanion(ProfilesCompanion data) {
     return Profile(
@@ -2703,6 +2811,9 @@ class Profile extends DataClass implements Insertable<Profile> {
       avatarVersion: data.avatarVersion.present
           ? data.avatarVersion.value
           : this.avatarVersion,
+      lastKnownAvatarVersion: data.lastKnownAvatarVersion.present
+          ? data.lastKnownAvatarVersion.value
+          : this.lastKnownAvatarVersion,
     );
   }
 
@@ -2711,49 +2822,58 @@ class Profile extends DataClass implements Insertable<Profile> {
     return (StringBuffer('Profile(')
           ..write('clientId: $clientId, ')
           ..write('displayName: $displayName, ')
-          ..write('avatarVersion: $avatarVersion')
+          ..write('avatarVersion: $avatarVersion, ')
+          ..write('lastKnownAvatarVersion: $lastKnownAvatarVersion')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(clientId, displayName, avatarVersion);
+  int get hashCode =>
+      Object.hash(clientId, displayName, avatarVersion, lastKnownAvatarVersion);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is Profile &&
           other.clientId == this.clientId &&
           other.displayName == this.displayName &&
-          other.avatarVersion == this.avatarVersion);
+          other.avatarVersion == this.avatarVersion &&
+          other.lastKnownAvatarVersion == this.lastKnownAvatarVersion);
 }
 
 class ProfilesCompanion extends UpdateCompanion<Profile> {
   final Value<String> clientId;
   final Value<String> displayName;
   final Value<String> avatarVersion;
+  final Value<String> lastKnownAvatarVersion;
   final Value<int> rowid;
   const ProfilesCompanion({
     this.clientId = const Value.absent(),
     this.displayName = const Value.absent(),
     this.avatarVersion = const Value.absent(),
+    this.lastKnownAvatarVersion = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ProfilesCompanion.insert({
     required String clientId,
     this.displayName = const Value.absent(),
     this.avatarVersion = const Value.absent(),
+    this.lastKnownAvatarVersion = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : clientId = Value(clientId);
   static Insertable<Profile> custom({
     Expression<String>? clientId,
     Expression<String>? displayName,
     Expression<String>? avatarVersion,
+    Expression<String>? lastKnownAvatarVersion,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
       if (clientId != null) 'client_id': clientId,
       if (displayName != null) 'display_name': displayName,
       if (avatarVersion != null) 'avatar_version': avatarVersion,
+      if (lastKnownAvatarVersion != null)
+        'last_known_avatar_version': lastKnownAvatarVersion,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2762,12 +2882,15 @@ class ProfilesCompanion extends UpdateCompanion<Profile> {
     Value<String>? clientId,
     Value<String>? displayName,
     Value<String>? avatarVersion,
+    Value<String>? lastKnownAvatarVersion,
     Value<int>? rowid,
   }) {
     return ProfilesCompanion(
       clientId: clientId ?? this.clientId,
       displayName: displayName ?? this.displayName,
       avatarVersion: avatarVersion ?? this.avatarVersion,
+      lastKnownAvatarVersion:
+          lastKnownAvatarVersion ?? this.lastKnownAvatarVersion,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2784,6 +2907,11 @@ class ProfilesCompanion extends UpdateCompanion<Profile> {
     if (avatarVersion.present) {
       map['avatar_version'] = Variable<String>(avatarVersion.value);
     }
+    if (lastKnownAvatarVersion.present) {
+      map['last_known_avatar_version'] = Variable<String>(
+        lastKnownAvatarVersion.value,
+      );
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2796,6 +2924,7 @@ class ProfilesCompanion extends UpdateCompanion<Profile> {
           ..write('clientId: $clientId, ')
           ..write('displayName: $displayName, ')
           ..write('avatarVersion: $avatarVersion, ')
+          ..write('lastKnownAvatarVersion: $lastKnownAvatarVersion, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -2832,6 +2961,7 @@ typedef $$ChatsTableCreateCompanionBuilder =
       Value<int> lastSeq,
       Value<String> title,
       Value<String> avatarVersion,
+      Value<String> lastKnownAvatarVersion,
       Value<int> rowid,
     });
 typedef $$ChatsTableUpdateCompanionBuilder =
@@ -2841,6 +2971,7 @@ typedef $$ChatsTableUpdateCompanionBuilder =
       Value<int> lastSeq,
       Value<String> title,
       Value<String> avatarVersion,
+      Value<String> lastKnownAvatarVersion,
       Value<int> rowid,
     });
 
@@ -2874,6 +3005,11 @@ class $$ChatsTableFilterComposer extends Composer<_$AppDatabase, $ChatsTable> {
 
   ColumnFilters<String> get avatarVersion => $composableBuilder(
     column: $table.avatarVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastKnownAvatarVersion => $composableBuilder(
+    column: $table.lastKnownAvatarVersion,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -2911,6 +3047,11 @@ class $$ChatsTableOrderingComposer
     column: $table.avatarVersion,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get lastKnownAvatarVersion => $composableBuilder(
+    column: $table.lastKnownAvatarVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ChatsTableAnnotationComposer
@@ -2938,6 +3079,11 @@ class $$ChatsTableAnnotationComposer
 
   GeneratedColumn<String> get avatarVersion => $composableBuilder(
     column: $table.avatarVersion,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get lastKnownAvatarVersion => $composableBuilder(
+    column: $table.lastKnownAvatarVersion,
     builder: (column) => column,
   );
 }
@@ -2975,6 +3121,7 @@ class $$ChatsTableTableManager
                 Value<int> lastSeq = const Value.absent(),
                 Value<String> title = const Value.absent(),
                 Value<String> avatarVersion = const Value.absent(),
+                Value<String> lastKnownAvatarVersion = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChatsCompanion(
                 chatId: chatId,
@@ -2982,6 +3129,7 @@ class $$ChatsTableTableManager
                 lastSeq: lastSeq,
                 title: title,
                 avatarVersion: avatarVersion,
+                lastKnownAvatarVersion: lastKnownAvatarVersion,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -2991,6 +3139,7 @@ class $$ChatsTableTableManager
                 Value<int> lastSeq = const Value.absent(),
                 Value<String> title = const Value.absent(),
                 Value<String> avatarVersion = const Value.absent(),
+                Value<String> lastKnownAvatarVersion = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChatsCompanion.insert(
                 chatId: chatId,
@@ -2998,6 +3147,7 @@ class $$ChatsTableTableManager
                 lastSeq: lastSeq,
                 title: title,
                 avatarVersion: avatarVersion,
+                lastKnownAvatarVersion: lastKnownAvatarVersion,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -4135,6 +4285,7 @@ typedef $$ProfilesTableCreateCompanionBuilder =
       required String clientId,
       Value<String> displayName,
       Value<String> avatarVersion,
+      Value<String> lastKnownAvatarVersion,
       Value<int> rowid,
     });
 typedef $$ProfilesTableUpdateCompanionBuilder =
@@ -4142,6 +4293,7 @@ typedef $$ProfilesTableUpdateCompanionBuilder =
       Value<String> clientId,
       Value<String> displayName,
       Value<String> avatarVersion,
+      Value<String> lastKnownAvatarVersion,
       Value<int> rowid,
     });
 
@@ -4166,6 +4318,11 @@ class $$ProfilesTableFilterComposer
 
   ColumnFilters<String> get avatarVersion => $composableBuilder(
     column: $table.avatarVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastKnownAvatarVersion => $composableBuilder(
+    column: $table.lastKnownAvatarVersion,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -4193,6 +4350,11 @@ class $$ProfilesTableOrderingComposer
     column: $table.avatarVersion,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get lastKnownAvatarVersion => $composableBuilder(
+    column: $table.lastKnownAvatarVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ProfilesTableAnnotationComposer
@@ -4214,6 +4376,11 @@ class $$ProfilesTableAnnotationComposer
 
   GeneratedColumn<String> get avatarVersion => $composableBuilder(
     column: $table.avatarVersion,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get lastKnownAvatarVersion => $composableBuilder(
+    column: $table.lastKnownAvatarVersion,
     builder: (column) => column,
   );
 }
@@ -4249,11 +4416,13 @@ class $$ProfilesTableTableManager
                 Value<String> clientId = const Value.absent(),
                 Value<String> displayName = const Value.absent(),
                 Value<String> avatarVersion = const Value.absent(),
+                Value<String> lastKnownAvatarVersion = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ProfilesCompanion(
                 clientId: clientId,
                 displayName: displayName,
                 avatarVersion: avatarVersion,
+                lastKnownAvatarVersion: lastKnownAvatarVersion,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -4261,11 +4430,13 @@ class $$ProfilesTableTableManager
                 required String clientId,
                 Value<String> displayName = const Value.absent(),
                 Value<String> avatarVersion = const Value.absent(),
+                Value<String> lastKnownAvatarVersion = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ProfilesCompanion.insert(
                 clientId: clientId,
                 displayName: displayName,
                 avatarVersion: avatarVersion,
+                lastKnownAvatarVersion: lastKnownAvatarVersion,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

@@ -62,6 +62,10 @@ dev_dependencies:
   drift_dev: ^2.20.0
   build_runner: ^2.4.13
 
+  # Для юнит-тестов: подмена PathProviderPlatform (временный каталог кэша).
+  path_provider_platform_interface: ^2.1.2
+  plugin_platform_interface: ^2.1.8
+
 flutter:
   uses-material-design: true
 

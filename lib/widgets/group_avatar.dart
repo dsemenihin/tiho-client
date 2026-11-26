@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../data/avatar_versions.dart';
 import '../data/database.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
@@ -88,7 +89,9 @@ class _GroupAvatarState extends ConsumerState<GroupAvatar> {
     String version = '';
     for (final c in chats) {
       if (c.chatId == widget.chatId) {
-        version = c.avatarVersion;
+        // Версия для показа: текущая, а если сервер прислал пустую (потеря
+        // данных) — последняя известная, чтобы не терять картинку из кэша.
+        version = displayVersion(c.avatarVersion, c.lastKnownAvatarVersion);
         break;
       }
     }

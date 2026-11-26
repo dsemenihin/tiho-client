@@ -5,6 +5,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/avatar_versions.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
 import '../providers/profiles_provider.dart';
@@ -178,10 +179,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final me = ref.read(clientIdProvider);
     if (db == null || me == null) return;
     final current = (ref.read(profilesProvider).value ?? const {})[me];
-    await db.upsertProfile(
+    // Версию пишем через слой: непустая версия обновит и «последнюю
+    // известную», пустая — сохранит прежнюю (fallback при сбросе сервера).
+    await setProfileVersion(
+      db,
       clientId: me,
       displayName: displayName ?? current?.displayName ?? '',
-      avatarVersion: avatarVersion ?? current?.avatarVersion ?? '',
+      version: avatarVersion ?? current?.avatarVersion ?? '',
     );
   }
 

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../providers/notifications_provider.dart';
+import 'group_avatar.dart';
+import 'user_avatar.dart';
 
 /// Всплывающий баннер о новом сообщении в другом чате.
 ///
@@ -38,7 +40,12 @@ class InAppBanner extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               child: Row(
                 children: [
-                  Icon(Icons.chat_bubble_outline, size: 22, color: fg),
+                  // Группа — аватарка группы, личный чат — аватарка отправителя.
+                  // Виджеты сами берут версию из БД (с fallback на lastKnown)
+                  // и рисуют заглушку, если картинки нет.
+                  data.groupName != null
+                      ? GroupAvatar(chatId: data.chatId, radius: 18)
+                      : UserAvatar(clientId: data.from, radius: 18),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../data/avatar_versions.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
 import '../providers/profiles_provider.dart';
@@ -85,7 +86,15 @@ class _UserAvatarState extends ConsumerState<UserAvatar> {
     final profiles = ref.watch(profilesProvider).value ?? const {};
     final name = displayNameOf(profiles, widget.clientId);
     final letter = name.isEmpty ? '?' : name.characters.first.toUpperCase();
-    final version = profiles[widget.clientId]?.avatarVersion ?? '';
+    // Версия для показа: текущая, а если сервер прислал пустую (потеря
+    // данных) — последняя известная, чтобы не терять картинку из кэша.
+    final profile = profiles[widget.clientId];
+    final version = profile == null
+        ? ''
+        : displayVersion(
+            profile.avatarVersion,
+            profile.lastKnownAvatarVersion,
+          );
 
     // Путь вычисляем синхронно из версии — без локального состояния,
     // чтобы смена версии сразу отражалась в UI.

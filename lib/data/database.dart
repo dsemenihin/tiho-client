@@ -15,6 +15,11 @@ class Chats extends Table {
   TextColumn get title => text().withDefault(const Constant(''))();
   // Версия аватарки группы (sha256) — из auth_ok.chats[].avatar_version.
   TextColumn get avatarVersion => text().withDefault(const Constant(''))();
+  // Последняя непустая версия аватарки группы. Нужна как fallback, когда
+  // сервер прислал пустую версию (потеря данных): показываем старую картинку
+  // из кэша вместо заглушки. Пустая версия с сервера это поле НЕ затирает.
+  TextColumn get lastKnownAvatarVersion =>
+      text().withDefault(const Constant(''))();
 
   @override
   Set<Column> get primaryKey => {chatId};
@@ -84,6 +89,9 @@ class Profiles extends Table {
   TextColumn get clientId => text()();
   TextColumn get displayName => text().withDefault(const Constant(''))();
   TextColumn get avatarVersion => text().withDefault(const Constant(''))();
+  // Последняя непустая версия аватарки (fallback при пустой версии с сервера).
+  TextColumn get lastKnownAvatarVersion =>
+      text().withDefault(const Constant(''))();
 
   @override
   Set<Column> get primaryKey => {clientId};
@@ -96,7 +104,7 @@ class AppDatabase extends _$AppDatabase {
   final String clientId;
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => destructiveFallback;
@@ -115,6 +123,7 @@ class AppDatabase extends _$AppDatabase {
     int lastSeq, {
     String title = '',
     String avatarVersion = '',
+    String lastKnownAvatarVersion = '',
   }) {
     return into(chats).insertOnConflictUpdate(
       ChatsCompanion.insert(
@@ -123,6 +132,7 @@ class AppDatabase extends _$AppDatabase {
         lastSeq: Value(lastSeq),
         title: Value(title),
         avatarVersion: Value(avatarVersion),
+        lastKnownAvatarVersion: Value(lastKnownAvatarVersion),
       ),
     );
   }
@@ -133,12 +143,16 @@ class AppDatabase extends _$AppDatabase {
     String chatId, {
     String? title,
     String? avatarVersion,
+    String? lastKnownAvatarVersion,
   }) {
     final companion = ChatsCompanion(
       title: title == null ? const Value.absent() : Value(title),
       avatarVersion: avatarVersion == null
           ? const Value.absent()
           : Value(avatarVersion),
+      lastKnownAvatarVersion: lastKnownAvatarVersion == null
+          ? const Value.absent()
+          : Value(lastKnownAvatarVersion),
     );
     return (update(chats)..where((t) => t.chatId.equals(chatId))).write(
       companion,
@@ -318,12 +332,14 @@ class AppDatabase extends _$AppDatabase {
     required String clientId,
     required String displayName,
     required String avatarVersion,
+    String lastKnownAvatarVersion = '',
   }) {
     return into(profiles).insertOnConflictUpdate(
       ProfilesCompanion.insert(
         clientId: clientId,
         displayName: Value(displayName),
         avatarVersion: Value(avatarVersion),
+        lastKnownAvatarVersion: Value(lastKnownAvatarVersion),
       ),
     );
   }
