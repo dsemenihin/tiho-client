@@ -8,6 +8,12 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 const Duration _connectTimeout = Duration(seconds: 5);
 
+/// Код закрытия «сессию вытеснило другое устройство» (PROTOCOL.md §8).
+/// Сервер закрывает старое соединение этим кодом при повторном `auth`
+/// того же пользователя. Автоматически переподключаться в этом случае
+/// нельзя — иначе два устройства будут бесконечно выбивать друг друга.
+const int kCloseSuperseded = 4409;
+
 class WsClient {
   WsClient({required this.url});
 
@@ -23,6 +29,12 @@ class WsClient {
   Stream<bool> get connected => _connected.stream;
   bool _isConnected = false;
   bool get isConnected => _isConnected;
+
+  /// Код закрытия последнего соединения (null — закрыто без кода или
+  /// соединение ещё живо). Нужен, чтобы отличить «вытеснен другим
+  /// устройством» (4409) от обычного обрыва сети.
+  int? _lastCloseCode;
+  int? get lastCloseCode => _lastCloseCode;
 
   Timer? _pongTimeout;
 
@@ -42,6 +54,7 @@ class WsClient {
 
     _isConnected = true;
     _disconnectedNotified = false;
+    _lastCloseCode = null;
     _connected.add(true);
 
     _sub = channel.stream.listen(
@@ -50,6 +63,8 @@ class WsClient {
         _onDisconnected();
       },
       onDone: () {
+        // Код закрытия нужен, чтобы отличить вытеснение (4409) от обрыва.
+        _lastCloseCode = channel.closeCode;
         _onDisconnected();
       },
       cancelOnError: true,
@@ -139,10 +154,7 @@ class WsClient {
 
   /// Отмена недоставленного сообщения (PROTOCOL.md §4.5).
   /// Ответ придёт кадром `msg_cancel_result`.
-  bool sendMsgCancel({
-    required String chatId,
-    required String clientMsgId,
-  }) {
+  bool sendMsgCancel({required String chatId, required String clientMsgId}) {
     return send({
       'type': 'msg_cancel',
       'chat_id': chatId,
@@ -196,10 +208,7 @@ class WsClient {
     String? title,
     String? avatarVersion,
   }) {
-    final frame = <String, dynamic>{
-      'type': 'group_update',
-      'chat_id': chatId,
-    };
+    final frame = <String, dynamic>{'type': 'group_update', 'chat_id': chatId};
     if (title != null && title.isNotEmpty) frame['title'] = title;
     if (avatarVersion != null && avatarVersion.isNotEmpty) {
       frame['avatar_version'] = avatarVersion;

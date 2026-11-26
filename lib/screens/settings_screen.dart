@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/avatar_versions.dart';
 import '../providers/data_providers.dart';
 import '../providers/font_scale_provider.dart';
+import '../providers/history_provider.dart';
 import '../providers/link_preview_provider.dart';
 import '../providers/notifications_provider.dart';
 import '../providers/theme_provider.dart';
 import '../services/avatar_service.dart';
+import '../services/history_service.dart';
 import '../services/link_preview_store.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -63,6 +65,8 @@ class SettingsScreen extends ConsumerWidget {
             onChanged: (v) =>
                 ref.read(notificationsEnabledProvider.notifier).set(v),
           ),
+          const Divider(),
+          const _HistorySection(),
           const Divider(),
           const _LinkPreviewSection(),
           const Divider(),
@@ -151,9 +155,9 @@ class _LinkPreviewSectionState extends ConsumerState<_LinkPreviewSection> {
       // Не критично.
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Кэш превью очищен')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Кэш превью очищен')));
   }
 
   @override
@@ -321,6 +325,205 @@ class _AvatarCacheSectionState extends ConsumerState<_AvatarCacheSection> {
                   )
                 : const Icon(Icons.delete_sweep_outlined),
             label: const Text('Очистить кэш аватарок'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Раздел «История»: срок хранения сообщений, занятое место и удаление
+/// истории/медиа. Всё локально — сервер не участвует.
+class _HistorySection extends ConsumerStatefulWidget {
+  const _HistorySection();
+
+  @override
+  ConsumerState<_HistorySection> createState() => _HistorySectionState();
+}
+
+class _HistorySectionState extends ConsumerState<_HistorySection> {
+  HistoryService? _svc;
+  HistoryRetention _retention = HistoryRetention.year;
+  int? _sizeBytes;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  /// Подтягиваем сервис, текущий срок и занятое место.
+  Future<void> _load() async {
+    final svc = await ref.read(historyServiceProvider.future);
+    if (!mounted) return;
+    setState(() {
+      _svc = svc;
+      _retention = svc?.retention ?? HistoryRetention.year;
+    });
+    await _refreshSize();
+  }
+
+  /// Пересчитывает занятое место (медиа + превью).
+  Future<void> _refreshSize() async {
+    final svc = _svc;
+    if (svc == null) return;
+    final size = await svc.totalSizeBytes();
+    if (!mounted) return;
+    setState(() => _sizeBytes = size);
+  }
+
+  /// Меняет срок хранения и сразу чистит то, что стало старше.
+  Future<void> _setRetention(HistoryRetention value) async {
+    final svc = _svc;
+    if (svc == null) return;
+    await svc.setRetention(value);
+    if (!mounted) return;
+    setState(() => _retention = value);
+    final removed = await svc.purgeByRetention();
+    if (!mounted) return;
+    if (removed > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Удалено старых сообщений: $removed')),
+      );
+    }
+    await _refreshSize();
+  }
+
+  /// Удаляет всю историю (сообщения + медиа + превью) после подтверждения.
+  Future<void> _deleteHistory() async {
+    final svc = _svc;
+    if (svc == null || _busy) return;
+    final ok = await _confirm(
+      'Удалить всю историю?',
+      'Сообщения, вложения и превью ссылок будут удалены с этого '
+          'устройства. Действие необратимо.',
+    );
+    if (!ok) return;
+    setState(() => _busy = true);
+    try {
+      final removed = await svc.deleteAllHistory();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('История удалена (сообщений: $removed)')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+        await _refreshSize();
+      }
+    }
+  }
+
+  /// Удаляет только медиафайлы (сообщения остаются).
+  Future<void> _deleteMedia() async {
+    final svc = _svc;
+    if (svc == null || _busy) return;
+    final ok = await _confirm(
+      'Удалить все вложения?',
+      'Фото, видео и файлы будут удалены с устройства. Сообщения '
+          'останутся, вложения можно будет скачать заново.',
+    );
+    if (!ok) return;
+    setState(() => _busy = true);
+    try {
+      final deleted = await svc.deleteAllMedia();
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Удалено файлов: $deleted')));
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+        await _refreshSize();
+      }
+    }
+  }
+
+  /// Диалог подтверждения. Возвращает true, если пользователь согласился.
+  Future<bool> _confirm(String title, String message) async {
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    return res ?? false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = _sizeBytes;
+    final mb = size == null ? '…' : (size / (1024 * 1024)).toStringAsFixed(1);
+    final enabled = _svc != null && !_busy;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Text('История', style: TextStyle(fontSize: 28)),
+        ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Text(
+            'Срок хранения сообщений на этом устройстве. Старые сообщения '
+            'удаляются автоматически при запуске.',
+            style: TextStyle(fontSize: 16),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final r in HistoryRetention.values)
+                ChoiceChip(
+                  label: Text(r.label),
+                  selected: _retention == r,
+                  onSelected: enabled ? (_) => _setRetention(r) : null,
+                ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Text(
+            'Занято вложениями и превью: $mb МБ',
+            style: const TextStyle(fontSize: 16),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: OutlinedButton.icon(
+            onPressed: enabled ? _deleteMedia : null,
+            icon: const Icon(Icons.perm_media_outlined),
+            label: const Text('Удалить вложения'),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: OutlinedButton.icon(
+            onPressed: enabled ? _deleteHistory : null,
+            icon: _busy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.delete_forever_outlined),
+            label: const Text('Удалить всю историю'),
           ),
         ),
       ],

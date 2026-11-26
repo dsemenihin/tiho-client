@@ -4,9 +4,13 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/avatar_versions.dart';
 import '../data/database.dart';
+import '../data/ws_client.dart';
+
+import '../services/history_service.dart';
 import 'data_providers.dart';
 import 'outbox_provider.dart';
 import 'presence_provider.dart';
@@ -29,6 +33,14 @@ class AuthUnauthenticated extends AuthState {
 class AuthAuthenticated extends AuthState {
   const AuthAuthenticated({required this.clientId});
   final String clientId;
+}
+
+/// Сессию вытеснило другое устройство (сервер закрыл соединение кодом 4409).
+/// Автоматически не переподключаемся — иначе устройства будут выбивать
+/// друг друга бесконечно. Пользователь решает сам: «Подключиться снова»
+/// или «Выйти».
+class AuthSuperseded extends AuthState {
+  const AuthSuperseded();
 }
 
 class AuthNotifier extends AsyncNotifier<AuthState> {
@@ -70,9 +82,23 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   void _onAppResumed() {
     if (_token == null) return;
     if (ref.read(wsClientProvider).isConnected) return;
+    // Вытеснены другим устройством — не переподключаемся сами.
+    if (state.value is AuthSuperseded) return;
     _reconnectAttempt = 0;
     _reconnectScheduled = false;
     _connectAndAuth(_token!);
+  }
+
+  /// Ручное переподключение после вытеснения (кнопка «Подключиться снова»).
+  /// Если другое устройство всё ещё онлайн, сервер снова закроет нас
+  /// кодом 4409 — и мы опять покажем этот экран, без пинг-понга.
+  Future<void> reconnect() async {
+    final token = _token;
+    if (token == null) return;
+    state = const AsyncLoading();
+    _reconnectAttempt = 0;
+    _reconnectScheduled = false;
+    await _connectAndAuth(token);
   }
 
   Future<void> login(String token) async {
@@ -116,7 +142,19 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       return;
     }
     if (_token == null) return;
+
+    // Вытеснение другим устройством (4409): автореконнект запрещён,
+    // иначе два клиента одного пользователя будут бесконечно выбивать
+    // друг друга. Показываем экран «вы вошли на другом устройстве».
+    if (ref.read(wsClientProvider).lastCloseCode == kCloseSuperseded) {
+      _reconnectScheduled = false;
+      _reconnectAttempt = 0;
+      state = const AsyncData(AuthSuperseded());
+      return;
+    }
+
     if (_reconnectScheduled) return;
+
     _reconnectScheduled = true;
     _reconnectAttempt++;
     final delayMs = (1000 * (1 << (_reconnectAttempt - 1))).clamp(1000, 30000);
@@ -204,17 +242,8 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       final avatarVersion = (c['avatar_version'] as String?) ?? '';
       // Сначала создаём/обновляем чат (участники, last_seq, название),
       // затем версию аватарки пишем через слой (fallback на последнюю).
-      await db.upsertChat(
-        chatId,
-        members,
-        lastSeq,
-        title: title,
-      );
-      await setChatVersion(
-        db,
-        chatId: chatId,
-        version: avatarVersion,
-      );
+      await db.upsertChat(chatId, members, lastSeq, title: title);
+      await setChatVersion(db, chatId: chatId, version: avatarVersion);
 
       final p = c['presence'] as Map<String, dynamic>? ?? {};
       for (final e in p.entries) {
@@ -225,13 +254,13 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final hwm = (frame['read_hwm'] as List<dynamic>? ?? []);
     for (final raw in hwm) {
       final h = raw as Map<String, dynamic>;
-      await db.upsertReadHwm(
-        ReadHwmCompanion.insert(
-          chatId: h['chat_id'] as String,
-          reader: h['reader'] as String,
-          upTo: h['up_to'] as int,
-          readTs: Value((h['read_ts'] as int?) ?? 0),
-        ),
+      // Только вверх: серверный снимок может быть устаревшим (Redis пуст
+      // после рестарта) и не должен откатывать локальный прогресс чтения.
+      await db.raiseReadHwm(
+        chatId: h['chat_id'] as String,
+        reader: h['reader'] as String,
+        upTo: h['up_to'] as int,
+        readTs: (h['read_ts'] as int?) ?? 0,
       );
     }
 
@@ -252,7 +281,21 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
 
     state = AsyncData(AuthAuthenticated(clientId: clientId));
 
+    // Автоочистка истории по сроку хранения (настройка «История»).
+    // Делаем в фоне: не задерживаем вход и не ломаем его при ошибке.
+    unawaited(_purgeHistory(db));
+
     await ref.read(outboxProvider.notifier).resendAll();
+  }
+
+  /// Чистит локальную историю по сроку хранения. Ошибки не критичны.
+  Future<void> _purgeHistory(AppDatabase db) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await HistoryService(db, prefs).purgeByRetention();
+    } catch (e) {
+      debugPrint('history purge failed: $e');
+    }
   }
 
   Future<void> _handleMsg(Map<String, dynamic> frame) async {
@@ -436,9 +479,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     if (db == null || me == null) return;
     final name = (frame['display_name'] as String?) ?? '';
     // Версию аватарки не трогаем: кадр несёт только имя.
-    final existing = await (db.select(db.profiles)
-          ..where((t) => t.clientId.equals(me)))
-        .getSingleOrNull();
+    final existing = await (db.select(
+      db.profiles,
+    )..where((t) => t.clientId.equals(me))).getSingleOrNull();
     await db.upsertProfile(
       clientId: me,
       displayName: name,

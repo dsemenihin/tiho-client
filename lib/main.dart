@@ -9,6 +9,8 @@ import 'providers/theme_provider.dart';
 import 'screens/chat_list_screen.dart';
 import 'screens/chat_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/superseded_screen.dart';
+
 import 'widgets/in_app_banner.dart';
 import 'window_state.dart';
 
@@ -58,9 +60,9 @@ class MessengerApp extends ConsumerWidget {
       darkTheme: _darkTheme(),
       builder: (context, child) {
         return MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            textScaler: TextScaler.linear(fontScale.factor),
-          ),
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(fontScale.factor)),
           child: child ?? const SizedBox.shrink(),
         );
       },
@@ -100,13 +102,13 @@ class _Root extends ConsumerWidget {
     });
 
     return auth.when(
-      loading: () => const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      ),
+      loading: () =>
+          const Scaffold(body: Center(child: CircularProgressIndicator())),
       error: (e, _) => const LoginScreen(),
       data: (state) => switch (state) {
         AuthAuthenticated() => const ChatListScreen(),
         AuthUnauthenticated() => const LoginScreen(),
+        AuthSuperseded() => const SupersededScreen(),
       },
     );
   }

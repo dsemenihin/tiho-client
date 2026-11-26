@@ -101,6 +101,9 @@ class Profiles extends Table {
 class AppDatabase extends _$AppDatabase {
   AppDatabase(this.clientId) : super(_openConnection(clientId));
 
+  /// Конструктор для тестов: внешнее соединение (например, in-memory).
+  AppDatabase.forTesting(super.executor) : clientId = 'test';
+
   final String clientId;
 
   @override
@@ -113,8 +116,9 @@ class AppDatabase extends _$AppDatabase {
 
   /// Один чат по id (или null, если его ещё нет в БД).
   Future<Chat?> getChat(String chatId) {
-    return (select(chats)..where((t) => t.chatId.equals(chatId)))
-        .getSingleOrNull();
+    return (select(
+      chats,
+    )..where((t) => t.chatId.equals(chatId))).getSingleOrNull();
   }
 
   Future<void> upsertChat(
@@ -154,9 +158,9 @@ class AppDatabase extends _$AppDatabase {
           ? const Value.absent()
           : Value(lastKnownAvatarVersion),
     );
-    return (update(chats)..where((t) => t.chatId.equals(chatId))).write(
-      companion,
-    );
+    return (update(
+      chats,
+    )..where((t) => t.chatId.equals(chatId))).write(companion);
   }
 
   Future<void> updateChatLastSeq(String chatId, int lastSeq) {
@@ -170,21 +174,19 @@ class AppDatabase extends _$AppDatabase {
   /// Чаты без сообщений оказываются в конце (NULL при DESC).
   Stream<List<Chat>> watchChats() {
     // Время последнего сообщения: serverTs, при нуле — clientTs.
-    final lastTs = coalesce<int>([
-      messages.serverTs,
-      messages.clientTs,
-    ]).max();
-    final query = select(chats).join([
-      leftOuterJoin(messages, messages.chatId.equalsExp(chats.chatId)),
-    ])
-      ..groupBy([chats.chatId])
-      ..orderBy([
-        OrderingTerm.desc(lastTs),
-        OrderingTerm.asc(chats.chatId),
-      ]);
+    final lastTs = coalesce<int>([messages.serverTs, messages.clientTs]).max();
+    final query =
+        select(chats).join([
+            leftOuterJoin(messages, messages.chatId.equalsExp(chats.chatId)),
+          ])
+          ..groupBy([chats.chatId])
+          ..orderBy([
+            OrderingTerm.desc(lastTs),
+            OrderingTerm.asc(chats.chatId),
+          ]);
     return query.watch().map(
-          (rows) => rows.map((r) => r.readTable(chats)).toList(),
-        );
+      (rows) => rows.map((r) => r.readTable(chats)).toList(),
+    );
   }
 
   // ---------- Messages ----------
@@ -260,14 +262,106 @@ class AppDatabase extends _$AppDatabase {
 
   /// Удаляет сообщение по client_msg_id (отмена недоставленного).
   Future<void> deleteMessageByClientMsgId(String clientMsgId) async {
-    await (delete(messages)..where((t) => t.clientMsgId.equals(clientMsgId)))
-        .go();
+    await (delete(
+      messages,
+    )..where((t) => t.clientMsgId.equals(clientMsgId))).go();
   }
 
   Future<void> clearChatMessages(String chatId) async {
     await (delete(messages)..where((t) => t.chatId.equals(chatId))).go();
     await (delete(outbox)..where((t) => t.chatId.equals(chatId))).go();
     await (delete(reactions)..where((t) => t.chatId.equals(chatId))).go();
+  }
+
+  // ---------- История (автоочистка) ----------
+
+  /// Удаляет сообщения старше [cutoffMs] (мс от эпохи).
+  ///
+  /// Время сообщения — `serverTs`, если он есть, иначе `clientTs`
+  /// (недоставленные сообщения серверного времени не имеют).
+  /// Вместе с сообщениями удаляются их реакции и записи outbox.
+  ///
+  /// Возвращает число удалённых сообщений.
+  Future<int> deleteMessagesOlderThan(int cutoffMs) async {
+    // Сначала запоминаем, что удаляем: реакции и outbox чистим по тем же
+    // ключам, чтобы не оставлять «сирот».
+    final doomed = await customSelect(
+      '''
+      SELECT chat_id, seq, client_msg_id
+      FROM messages
+      WHERE COALESCE(NULLIF(server_ts, 0), client_ts) < ?
+      ''',
+      variables: [Variable.withInt(cutoffMs)],
+      readsFrom: {messages},
+    ).get();
+    if (doomed.isEmpty) return 0;
+
+    await transaction(() async {
+      for (final row in doomed) {
+        final chatId = row.read<String>('chat_id');
+        final seq = row.read<int>('seq');
+        final clientMsgId = row.read<String>('client_msg_id');
+        await (delete(
+          reactions,
+        )..where((t) => t.chatId.equals(chatId) & t.seq.equals(seq))).go();
+        await (delete(
+          outbox,
+        )..where((t) => t.clientMsgId.equals(clientMsgId))).go();
+        await (delete(
+          messages,
+        )..where((t) => t.chatId.equals(chatId) & t.seq.equals(seq))).go();
+      }
+    });
+    return doomed.length;
+  }
+
+  /// Удаляет всю историю: сообщения, outbox и реакции.
+  /// Возвращает число удалённых сообщений.
+  Future<int> deleteAllMessages() async {
+    final count = await messages.count().getSingle();
+    await transaction(() async {
+      await delete(messages).go();
+      await delete(outbox).go();
+      await delete(reactions).go();
+    });
+    return count;
+  }
+
+  /// Все локальные пути медиа (из сообщений и outbox), без пустых.
+  Future<List<String>> allMediaPaths() async {
+    final rows = await customSelect(
+      '''
+      SELECT media_local_path AS path FROM messages
+      WHERE media_local_path IS NOT NULL AND media_local_path != ''
+      UNION
+      SELECT media_local_path AS path FROM outbox
+      WHERE media_local_path IS NOT NULL AND media_local_path != ''
+      ''',
+      readsFrom: {messages, outbox},
+    ).get();
+    return rows.map((r) => r.read<String>('path')).toList();
+  }
+
+  /// Сбрасывает ссылки на локальные медиафайлы: путь в NULL,
+  /// статус — `none` (UI предложит скачать заново).
+  Future<void> clearMediaPaths() async {
+    await transaction(() async {
+      await update(messages).write(
+        const MessagesCompanion(
+          mediaLocalPath: Value(null),
+          mediaStatus: Value('none'),
+        ),
+      );
+      await update(
+        outbox,
+      ).write(const OutboxCompanion(mediaLocalPath: Value(null)));
+    });
+  }
+
+  /// Тексты всех сообщений (payload) — для поиска URL превью ссылок.
+  Future<List<String>> allMessageTexts() async {
+    final rows = await select(messages).get();
+    return rows.map((m) => m.payload).toList();
   }
 
   // ---------- Outbox ----------
@@ -293,6 +387,35 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> upsertReadHwm(ReadHwmCompanion row) =>
       into(readHwm).insertOnConflictUpdate(row);
+
+  /// Поднимает read_hwm только вверх.
+  ///
+  /// Нужен для серверного снимка при `auth_ok`: сервер может прислать
+  /// устаревшее значение (например, Redis пуст после рестарта), и оно
+  /// не должно откатывать локальный прогресс чтения — иначе счётчики
+  /// непрочитанных «всплывают» заново.
+  Future<void> raiseReadHwm({
+    required String chatId,
+    required String reader,
+    required int upTo,
+    int readTs = 0,
+  }) async {
+    final cur = await (select(readHwm)..where(
+          (t) => t.chatId.equals(chatId) & t.reader.equals(reader),
+        ))
+        .getSingleOrNull();
+    // Локальное значение не хуже серверного — ничего не меняем.
+    if (cur != null && cur.upTo >= upTo) return;
+    await into(readHwm).insertOnConflictUpdate(
+      ReadHwmCompanion.insert(
+        chatId: chatId,
+        reader: reader,
+        upTo: upTo,
+        readTs: Value(readTs),
+      ),
+    );
+  }
+
 
   Stream<List<ReadHwmData>> watchReadHwm(String chatId) {
     return (select(readHwm)..where((t) => t.chatId.equals(chatId))).watch();
@@ -346,9 +469,9 @@ class AppDatabase extends _$AppDatabase {
 
   /// Поток всех известных профилей: client_id → профиль.
   Stream<Map<String, Profile>> watchProfiles() {
-    return select(profiles).watch().map(
-          (rows) => {for (final r in rows) r.clientId: r},
-        );
+    return select(
+      profiles,
+    ).watch().map((rows) => {for (final r in rows) r.clientId: r});
   }
 
   // ---------- Reactions ----------
