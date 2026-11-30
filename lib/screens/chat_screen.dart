@@ -720,12 +720,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     setState(() => _uploading = true);
     try {
       final svc = MediaService(token: token);
-      final sha = await svc.ensureUploaded(
+      // E2E: шифруем файл AES-256-GCM и грузим шифротекст. Ключ/nonce
+      // уходят получателю внутри зашифрованного сообщения (media map).
+      final media = await svc.uploadEncrypted(
         file: file,
-        chatId: widget.chatId,
-        ext: extFromMime(mime),
+        mime: mime,
+        filename: filename,
       );
-      if (sha == null) {
+      if (media == null) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Не удалось загрузить файл')),
@@ -733,7 +735,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
         }
         return;
       }
-      final size = await file.length();
       // Для своего видео готовим превью заранее.
       if (mime.startsWith('video/')) {
         unawaited(ensureVideoThumb(file.path));
@@ -743,12 +744,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
           .send(
             chatId: widget.chatId,
             payload: '',
-            media: {
-              'media_id': sha,
-              'mime': mime,
-              'size': size,
-              'filename': filename,
-            },
+            media: media,
             mediaLocalPath: file.path,
           );
     } finally {
@@ -759,9 +755,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
   Future<void> _startDownload(Message m) async {
     final media = _parseMedia(m);
     if (media == null) return;
-    final sha = media['media_id'] as String?;
+    // E2E: blob_id — ключ blob на сервере, key/nonce — из зашифрованного
+    // сообщения (сервер их не видит). Без ключа расшифровать нельзя.
+    final blobId = media['blob_id'] as String?;
     final mime = media['mime'] as String? ?? 'application/octet-stream';
-    if (sha == null) return;
+    final mediaKey = MediaKey.fromJson(media);
+    if (blobId == null || mediaKey == null) return;
     final token = await _token();
     if (token == null) return;
 
@@ -775,7 +774,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
 
     final svc = MediaService(token: token);
     final path = await svc.ensureDownloaded(
-      sha: sha,
+      blobId: blobId,
+      mediaKey: mediaKey,
       chatId: m.chatId,
       ext: extFromMime(mime),
     );

@@ -35,6 +35,8 @@ dependencies:
   url_launcher: ^6.3.3
   emoji_picker_flutter: ^4.5.4
   crypto: ^3.0.8
+  # AES-GCM для E2E-шифрования медиа (чистый Dart, без нативных зависимостей).
+  cryptography: ^2.7.0
   image_picker: ^1.2.4
   video_player: ^2.14.1
   chewie: ^1.13.1
