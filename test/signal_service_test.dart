@@ -185,4 +185,65 @@ void main() {
       expect(decrypted, bytes('p$i'));
     }
   });
+
+  // ---------- Групповой E2E (Sender Key, per-sender) ----------
+
+  test('группа: SKDM Алисы → Боб расшифровывает её сообщения', () async {
+    const groupId = 'grp:alice,bob,carol';
+
+    // Алиса инициирует свой sender key и получает SKDM.
+    expect(await alice.hasOwnSenderKey(groupId), isFalse);
+    final skdm = await alice.createSkdm(groupId);
+    expect(await alice.hasOwnSenderKey(groupId), isTrue);
+
+    // Боб обрабатывает SKDM Алисы (в реальности — через 1:1 enc=skdm).
+    await bob.processSkdm(aliceAddr, groupId, skdm);
+
+    // Алиса шифрует групповое сообщение, Боб расшифровывает.
+    final cipher = await alice.groupEncrypt(groupId, bytes('всем привет'));
+    final plain = await bob.groupDecrypt(aliceAddr, groupId, cipher);
+    expect(plain, bytes('всем привет'));
+
+    // Серия сообщений — ratchet sender key работает.
+    for (var i = 0; i < 3; i++) {
+      final c = await alice.groupEncrypt(groupId, bytes('g$i'));
+      expect(await bob.groupDecrypt(aliceAddr, groupId, c), bytes('g$i'));
+    }
+  });
+
+  test('группа: у каждого участника свой sender key', () async {
+    const groupId = 'grp:alice,bob,carol';
+
+    // Оба создают свои sender key и обмениваются SKDM.
+    final aliceSkdm = await alice.createSkdm(groupId);
+    final bobSkdm = await bob.createSkdm(groupId);
+    await bob.processSkdm(aliceAddr, groupId, aliceSkdm);
+    await alice.processSkdm(bobAddr, groupId, bobSkdm);
+
+    // Алиса → Боб.
+    final fromAlice = await alice.groupEncrypt(groupId, bytes('от Алисы'));
+    expect(
+      await bob.groupDecrypt(aliceAddr, groupId, fromAlice),
+      bytes('от Алисы'),
+    );
+
+    // Боб → Алиса (свой ключ, независимый ratchet).
+    final fromBob = await bob.groupEncrypt(groupId, bytes('от Боба'));
+    expect(
+      await alice.groupDecrypt(bobAddr, groupId, fromBob),
+      bytes('от Боба'),
+    );
+  });
+
+  test('группа: без SKDM расшифровка не удаётся', () async {
+    const groupId = 'grp:alice,bob,carol';
+    await alice.createSkdm(groupId);
+    final cipher = await alice.groupEncrypt(groupId, bytes('секрет'));
+
+    // Боб не получал SKDM Алисы — расшифровка должна упасть.
+    expect(
+      () => bob.groupDecrypt(aliceAddr, groupId, cipher),
+      throwsA(anything),
+    );
+  });
 }

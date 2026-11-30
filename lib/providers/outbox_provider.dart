@@ -213,16 +213,16 @@ class OutboxNotifier extends Notifier<void> {
   }
 
   /// Готовит payload к отправке: для 1:1 — шифрует (E2E), для групп —
-  /// оставляет открытым. Если сессии нет и bundle недоступен — просит
-  /// ключи у собеседника и возвращает waitingKeys=true.
+  /// шифрует через GroupCipher (Sender Key). Если сессии нет и bundle
+  /// недоступен — просит ключи у собеседника и возвращает waitingKeys=true.
   Future<_Prepared> _prepare(String chatId, String plaintext) async {
     final signal = ref.read(signalServiceProvider);
     if (signal == null) return _Prepared(plaintext, kEncNone);
 
     final opponent = await _opponentId(chatId);
     if (opponent == null) {
-      // Группа или не удалось определить собеседника — без E2E.
-      return _Prepared(plaintext, kEncNone);
+      // Группа — шифруем через Sender Key (per-sender).
+      return _prepareGroup(chatId, plaintext);
     }
 
     final remote = ProtocolAddress(name: opponent, deviceId: 1);
@@ -256,6 +256,104 @@ class OutboxNotifier extends Notifier<void> {
       // оставляем в outbox до следующей попытки.
       return _Prepared(plaintext, kEncSignal, waitingKeys: true);
     }
+  }
+
+  /// Готовит групповое сообщение: шифрует через Sender Key.
+  ///
+  /// Перед первым сообщением в группе (нет своего sender key) генерирует
+  /// ключ и рассылает SKDM остальным участникам через их 1:1 сессии.
+  /// Если хотя бы одному участнику не удалось доставить SKDM (нет сессии
+  /// и bundle) — сообщение остаётся в outbox (waitingKeys), чтобы не
+  /// отправить шифротекст, который кто-то не сможет прочитать.
+  Future<_Prepared> _prepareGroup(String chatId, String plaintext) async {
+    final signal = ref.read(signalServiceProvider);
+    if (signal == null) return _Prepared(plaintext, kEncNone);
+
+    // distributionId группы = chat_id (детерминированно у всех участников).
+    final distributionId = chatId;
+
+    // Первый зашедший инициализирует свой sender key и рассылает SKDM.
+    if (!await signal.hasOwnSenderKey(distributionId)) {
+      final ok = await _broadcastSkdm(chatId, distributionId);
+      if (!ok) {
+        // Не всем участникам удалось доставить SKDM — ждём ключей.
+        return _Prepared(plaintext, kEncSignal, waitingKeys: true);
+      }
+    }
+
+    try {
+      final cipher = await signal.groupEncrypt(
+        distributionId,
+        Uint8List.fromList(utf8.encode(plaintext)),
+      );
+      return _Prepared(cipher, kEncSignal);
+    } catch (_) {
+      // Шифрование не удалось — оставляем в outbox до следующей попытки.
+      return _Prepared(plaintext, kEncSignal, waitingKeys: true);
+    }
+  }
+
+  /// Создаёт свой sender key для группы и рассылает SKDM всем остальным
+  /// участникам через 1:1 сессии (enc=skdm). Возвращает true, если SKDM
+  /// доставлен всем участникам (или их нет). false — кому-то не удалось
+  /// (нет сессии и bundle): тогда сообщение ждёт в outbox.
+  Future<bool> _broadcastSkdm(String chatId, String distributionId) async {
+    final signal = ref.read(signalServiceProvider);
+    final db = ref.read(databaseProvider);
+    if (signal == null || db == null) return false;
+
+    final chat = await db.getChat(chatId);
+    if (chat == null) return false;
+    final me = _myClientId();
+    final members = chat.membersJson
+        .split(',')
+        .where((p) => p.isNotEmpty && p != me)
+        .toList();
+
+    // Генерируем свой sender key и получаем SKDM для рассылки.
+    final skdm = await signal.createSkdm(distributionId);
+    final skdmB64 = base64Encode(skdm);
+
+    final ws = ref.read(wsClientProvider);
+    final token = _token();
+    var allDelivered = true;
+
+    for (final member in members) {
+      final remote = ProtocolAddress(name: member, deviceId: 1);
+      final hasSession = await signal.hasSession(remote);
+
+      PreKeyBundle? bundle;
+      if (!hasSession) {
+        if (token != null) {
+          bundle = await signal.fetchBundle(token: token, userId: member);
+        }
+        if (bundle == null) {
+          // Нет сессии и ключей — просим bundle, SKDM дошлём позже.
+          ws.sendKeyRequest(to: member);
+          allDelivered = false;
+          continue;
+        }
+      }
+
+      try {
+        // SKDM шифруем 1:1 через Signal (enc=skdm), чтобы сервер не видел.
+        final payload = await signal.encryptToPayload(
+          remote,
+          Uint8List.fromList(utf8.encode(skdmB64)),
+          remoteBundle: bundle,
+        );
+        final ok = ws.sendMsg(
+          chatId: chatId,
+          clientMsgId: const Uuid().v4(),
+          payload: payload,
+          enc: kEncSkdm,
+        );
+        if (!ok) allDelivered = false;
+      } catch (_) {
+        allDelivered = false;
+      }
+    }
+    return allDelivered;
   }
 
   /// true, если чат 1:1 (ровно 2 участника) — для него включаем E2E.

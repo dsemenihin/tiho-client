@@ -164,6 +164,38 @@ void main() {
       reason: 'без ключей собеседника сообщение ждёт ключи, не уходит открытым',
     );
   });
+
+  testWidgets('группа: SKDM Алисы → Боб расшифровывает сообщение', (
+    tester,
+  ) async {
+    // Две независимые БД: Алиса и Боб (как два устройства).
+    final aliceDb = AppDatabase.forTesting(NativeDatabase.memory());
+    final bobDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(aliceDb.close);
+    addTearDown(bobDb.close);
+
+    final aliceAddr = ProtocolAddress(name: 'alice', deviceId: 1);
+    final bobAddr = ProtocolAddress(name: 'bob', deviceId: 1);
+    final alice = SignalService(db: aliceDb, localAddress: aliceAddr);
+    final bob = SignalService(db: bobDb, localAddress: bobAddr);
+
+    // Мок-чат группы.
+    const groupId = 'grp:alice:bob';
+
+    // 1. Алиса инициирует свой sender key и получает SKDM.
+    expect(await alice.hasOwnSenderKey(groupId), isFalse);
+    final skdm = await alice.createSkdm(groupId);
+    expect(await alice.hasOwnSenderKey(groupId), isTrue);
+
+    // 2. Боб «получает» SKDM (в реальности — через 1:1 enc=skdm) и
+    //    сохраняет sender key Алисы.
+    await bob.processSkdm(aliceAddr, groupId, skdm);
+
+    // 3. Алиса шифрует групповое сообщение, Боб расшифровывает.
+    final cipher = await alice.groupEncrypt(groupId, utf8.encode('всем привет'));
+    final plain = await bob.groupDecrypt(aliceAddr, groupId, cipher);
+    expect(utf8.decode(plain), equals('всем привет'));
+  });
 }
 
 /// Простой notifier для clientIdProvider в тесте.

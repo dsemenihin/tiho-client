@@ -340,6 +340,32 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final enc = (frame['enc'] as String?) ?? 'none';
     final clientTs = (frame['client_ts'] as int?) ?? 0;
 
+    // Служебный кадр SKDM (Sender Key Distribution Message) для групп:
+    // расшифровываем 1:1, сохраняем sender key отправителя и НЕ пишем
+    // в историю (это не сообщение пользователя).
+    if (enc == kEncSkdm) {
+      final signal = ref.read(signalServiceProvider);
+      if (signal != null) {
+        try {
+          final plain = await signal.decryptFromPayload(
+            ProtocolAddress(name: from, deviceId: 1),
+            rawPayload,
+          );
+          final skdm = base64Decode(utf8.decode(plain));
+          await signal.processSkdm(
+            ProtocolAddress(name: from, deviceId: 1),
+            chatId,
+            skdm,
+          );
+        } catch (e) {
+          debugPrint('processSkdm failed from=$from: $e');
+        }
+      }
+      // Подтверждаем доставку, чтобы сервер не держал кадр в буфере.
+      ws.sendAck(chatId: chatId, seq: seq);
+      return;
+    }
+
     // E2E: расшифровываем входящее (enc=signal). В БД храним открытый текст.
     // Если расшифровать не удалось — сохраняем сырой payload с пометкой,
     // чтобы не потерять сообщение (пользователь увидит «не удалось прочитать»).
@@ -348,11 +374,20 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     if (enc == kEncSignal) {
       final signal = ref.read(signalServiceProvider);
       if (signal != null) {
+        // Группа (больше 2 участников) — расшифровываем через Sender Key,
+        // 1:1 — обычным Signal-сессионным шифром.
+        final isGroup = await _isGroupChat(chatId);
         try {
-          final plain = await signal.decryptFromPayload(
-            ProtocolAddress(name: from, deviceId: 1),
-            rawPayload,
-          );
+          final plain = isGroup
+              ? await signal.groupDecrypt(
+                  ProtocolAddress(name: from, deviceId: 1),
+                  chatId,
+                  rawPayload,
+                )
+              : await signal.decryptFromPayload(
+                  ProtocolAddress(name: from, deviceId: 1),
+                  rawPayload,
+                );
           payload = utf8.decode(plain);
         } catch (e) {
           debugPrint('decrypt failed from=$from: $e');
@@ -392,6 +427,20 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     if (inserted) {
       await db.updateChatLastSeq(chatId, seq);
     }
+  }
+
+  /// true, если чат — группа (больше 2 участников). Для групп enc=signal
+  /// означает Sender Key шифротекст, для 1:1 — обычный Signal.
+  Future<bool> _isGroupChat(String chatId) async {
+    final db = ref.read(databaseProvider);
+    if (db == null) return false;
+    final chat = await db.getChat(chatId);
+    if (chat == null) return false;
+    final members = chat.membersJson
+        .split(',')
+        .where((p) => p.isNotEmpty)
+        .toList();
+    return members.length > 2;
   }
 
   Future<void> _handleAck(Map<String, dynamic> frame) async {

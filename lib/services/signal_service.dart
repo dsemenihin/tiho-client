@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:libsignal/libsignal.dart';
+import 'package:uuid/uuid.dart';
 
 import '../data/address_lock.dart';
 import '../data/database.dart';
@@ -16,8 +17,11 @@ const String _kHttpBase = String.fromEnvironment(
 
 /// Тип шифрования в кадре сообщения (поле `enc`).
 /// `none` — открытый текст (системные/служебные), `signal` — E2E.
+/// `skdm` — служебный кадр с Sender Key Distribution Message для групп
+/// (payload — SKDM, зашифрованный 1:1 через `encryptToPayload`).
 const String kEncNone = 'none';
 const String kEncSignal = 'signal';
+const String kEncSkdm = 'skdm';
 
 /// Результат шифрования: байты для поля `payload` и тип сообщения
 /// (нужен получателю, чтобы отличить pre-key от обычного Signal-сообщения).
@@ -74,6 +78,7 @@ class SignalService {
   late final DbPreKeyStore _preKeyStore = DbPreKeyStore(_db);
   late final DbSignedPreKeyStore _signedPreKeyStore = DbSignedPreKeyStore(_db);
   late final DbKyberPreKeyStore _kyberPreKeyStore = DbKyberPreKeyStore(_db);
+  late final DbSenderKeyStore _senderKeyStore = DbSenderKeyStore(_db);
 
   ProtocolAddress get localAddress => _localAddress;
 
@@ -435,4 +440,93 @@ class SignalService {
 
   /// Простой генератор id ключей (в пределах int32, как ждёт libsignal).
   int _nextId() => DateTime.now().microsecondsSinceEpoch % 0x7FFFFFFF;
+
+  // ---------- Групповой E2E (Sender Key, per-sender) ----------
+  //
+  // В Signal у каждого участника группы СВОЙ sender key. При первом
+  // сообщении в группе клиент генерирует свой ключ и рассылает SKDM
+  // (Sender Key Distribution Message) остальным участникам через их
+  // 1:1 сессии. Получатели сохраняют ключ и могут расшифровывать.
+  //
+  // distributionId = chat_id (детерминированно, одинаков у всех участников).
+
+  /// GroupCipher поверх тех же сторов, что и 1:1 (identity + sender keys).
+  GroupCipher _groupCipher() => GroupCipher(
+    senderKeyStore: _senderKeyStore,
+    identityKeyStore: _identityStore,
+  );
+
+  /// Namespace для детерминированного UUID группы (v5 от chat_id).
+  /// Фиксированный UUID — одинаков у всех участников, поэтому
+  /// distributionId совпадает на всех устройствах.
+  static const String _kGroupNamespace = '6ba7b810-9dad-11d1-80b4-00c04fd430c8';
+
+  /// libsignal требует, чтобы distributionId был валидным UUID.
+  /// chat_id (например `grp:alice,bob`) не UUID, поэтому детерминированно
+  /// преобразуем его в UUID v5 — одинаково у всех участников группы.
+  String _distributionId(String chatId) =>
+      const Uuid().v5(_kGroupNamespace, chatId);
+
+  /// Есть ли у нас уже свой sender key для группы [chatId].
+  /// Если нет — мы ещё не инициировали рассылку SKDM в этой группе.
+  Future<bool> hasOwnSenderKey(String chatId) async {
+    final record = await _senderKeyStore.loadSenderKey(
+      SenderKeyName(_localAddress, _distributionId(chatId)),
+    );
+    return record != null;
+  }
+
+  /// Создаёт (или обновляет) свой sender key для группы и возвращает
+  /// SKDM — его нужно разослать всем остальным участникам.
+  /// [chatId] — id группы (внутри преобразуется в UUID).
+  Future<Uint8List> createSkdm(String chatId) async {
+    await ensureIdentity();
+    return _groupCipher().createDistributionMessage(
+      _localAddress,
+      _distributionId(chatId),
+    );
+  }
+
+  /// Обрабатывает входящий SKDM от участника [senderAddress].
+  /// Сохраняет его sender key, чтобы расшифровывать его сообщения.
+  /// Повторный SKDM от того же отправителя заменяет старый ключ (TOFU).
+  Future<void> processSkdm(
+    ProtocolAddress senderAddress,
+    String chatId,
+    Uint8List skdm,
+  ) async {
+    await _groupCipher().processDistributionMessage(
+      senderAddress,
+      _distributionId(chatId),
+      skdm,
+    );
+  }
+
+  /// Шифрует сообщение для группы своим sender key.
+  /// Требует, чтобы свой sender key уже был создан ([createSkdm]).
+  /// Возвращает base64-шифротекст для поля `payload` (enc=signal).
+  Future<String> groupEncrypt(String chatId, Uint8List plaintext) async {
+    final cipher = await _groupCipher().encrypt(
+      _localAddress,
+      _distributionId(chatId),
+      plaintext.toList(),
+    );
+    return base64Encode(cipher);
+  }
+
+  /// Расшифровывает групповое сообщение от [senderAddress].
+  /// Требует, чтобы был обработан SKDM этого отправителя.
+  Future<Uint8List> groupDecrypt(
+    ProtocolAddress senderAddress,
+    String chatId,
+    String payload,
+  ) async {
+    final cipher = base64Decode(payload);
+    final plain = await _groupCipher().decrypt(
+      senderAddress,
+      _distributionId(chatId),
+      cipher,
+    );
+    return Uint8List.fromList(plain);
+  }
 }
