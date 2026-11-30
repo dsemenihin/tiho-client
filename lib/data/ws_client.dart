@@ -200,6 +200,13 @@ class WsClient {
     return send({'type': 'profile_update', 'display_name': displayName});
   }
 
+  /// Запрос ключей собеседника (E2E, PROTOCOL.md §4.10).
+  /// Сервер перешлёт адресату кадр `key_request`, тот опубликует bundle,
+  /// после чего мы сможем его скачать через `GET /keys/{to}`.
+  bool sendKeyRequest({required String to}) {
+    return send({'type': 'key_request', 'to': to});
+  }
+
   /// Смена названия и/или аватарки группы (PROTOCOL.md §4.10).
   /// Пустые поля не отправляем — сервер трактует их как «не менять».
   /// Ответ придёт кадром `group_update_result`.

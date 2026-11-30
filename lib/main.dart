@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:libsignal/libsignal.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'providers/auth_provider.dart';
@@ -16,6 +17,10 @@ import 'window_state.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Инициализация libsignal (Signal Protocol) — до любого шифрования.
+  // Повторные вызовы безопасны (no-op).
+  await LibSignal.init();
 
   final window = WindowManager.instance.getCurrent();
   if (window != null) {

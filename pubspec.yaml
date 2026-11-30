@@ -48,13 +48,25 @@ dependencies:
   image: ^4.3.0
   sqlite3: ^3.9.1
   open_filex: ^5.0.0
-# Локальная копия video_thumbnail с патчем под AGP 9 (убран jcenter).
+  synchronized: ^3.6.1+1
+  libsignal: ^9.0.1
+
+# SQLCipher вместо обычного SQLite: package:sqlite3 скачивает готовый
+# бинарник с шифрованием (см. doc/hook.md в пакете sqlite3).
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlcipher
+
 dependency_overrides:
   video_thumbnail:
     path: third_party/video_thumbnail
 
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  # Интеграционные тесты (запуск на реальном устройстве/десктопе).
+  integration_test:
     sdk: flutter
   flutter_lints: ^4.0.0
 

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:libsignal/libsignal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/avatar_versions.dart';
@@ -11,6 +12,7 @@ import '../data/database.dart';
 import '../data/ws_client.dart';
 
 import '../services/history_service.dart';
+import '../services/signal_service.dart';
 import 'data_providers.dart';
 import 'outbox_provider.dart';
 import 'presence_provider.dart';
@@ -74,6 +76,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     }
     if (saved != null && saved.isNotEmpty) {
       _token = saved;
+      ref.read(authTokenProvider.notifier).set(saved);
       unawaited(_connectAndAuth(saved));
     }
     return const AuthUnauthenticated();
@@ -104,6 +107,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   Future<void> login(String token) async {
     state = const AsyncLoading();
     _token = token;
+    ref.read(authTokenProvider.notifier).set(token);
     _reconnectAttempt = 0;
     _reconnectScheduled = false;
     try {
@@ -129,6 +133,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     } catch (_) {}
     await ref.read(wsClientProvider).disconnect();
     ref.read(clientIdProvider.notifier).set(null);
+    ref.read(authTokenProvider.notifier).set(null);
     _token = null;
     _reconnectAttempt = 0;
     _reconnectScheduled = false;
@@ -212,6 +217,10 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       case 'group_update_result':
         await _handleGroupUpdateResult(frame);
         break;
+      case 'key_request':
+        // Собеседник просит переопубликовать наш pre-key bundle (E2E).
+        unawaited(_publishBundle());
+        break;
       case 'error':
         _handleError(frame);
         break;
@@ -285,7 +294,24 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     // Делаем в фоне: не задерживаем вход и не ломаем его при ошибке.
     unawaited(_purgeHistory(db));
 
+    // Публикуем свой pre-key bundle на сервере (E2E). В фоне: собеседник
+    // сможет установить сессию, как только мы онлайн.
+    unawaited(_publishBundle());
+
     await ref.read(outboxProvider.notifier).resendAll();
+  }
+
+  /// Публикует свой pre-key bundle на сервере (POST /keys).
+  /// Ошибки не критичны — повторим при следующем auth_ok/key_request.
+  Future<void> _publishBundle() async {
+    final token = _token;
+    final signal = ref.read(signalServiceProvider);
+    if (token == null || signal == null) return;
+    try {
+      await signal.publishBundle(token: token);
+    } catch (e) {
+      debugPrint('publishBundle failed: $e');
+    }
   }
 
   /// Чистит локальную историю по сроку хранения. Ошибки не критичны.
@@ -310,9 +336,30 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final seq = frame['seq'] as int;
     final clientMsgId = frame['client_msg_id'] as String;
     final from = frame['from'] as String;
-    final payload = frame['payload'] as String;
+    final rawPayload = frame['payload'] as String;
     final enc = (frame['enc'] as String?) ?? 'none';
     final clientTs = (frame['client_ts'] as int?) ?? 0;
+
+    // E2E: расшифровываем входящее (enc=signal). В БД храним открытый текст.
+    // Если расшифровать не удалось — сохраняем сырой payload с пометкой,
+    // чтобы не потерять сообщение (пользователь увидит «не удалось прочитать»).
+    var payload = rawPayload;
+    var storedEnc = enc;
+    if (enc == kEncSignal) {
+      final signal = ref.read(signalServiceProvider);
+      if (signal != null) {
+        try {
+          final plain = await signal.decryptFromPayload(
+            ProtocolAddress(name: from, deviceId: 1),
+            rawPayload,
+          );
+          payload = utf8.decode(plain);
+        } catch (e) {
+          debugPrint('decrypt failed from=$from: $e');
+          storedEnc = 'signal_error';
+        }
+      }
+    }
     final serverTs = (frame['server_ts'] as int?) ?? 0;
     final replyTo = frame['reply_to'];
     final replyToJson = replyTo != null ? jsonEncode(replyTo) : null;
@@ -331,7 +378,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         clientMsgId: clientMsgId,
         from: from,
         payload: payload,
-        enc: Value(enc),
+        enc: Value(storedEnc),
         status: const Value('delivered'),
         clientTs: Value(clientTs),
         serverTs: Value(serverTs),
@@ -552,3 +599,15 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
 final authProvider = AsyncNotifierProvider<AuthNotifier, AuthState>(
   AuthNotifier.new,
 );
+
+/// Текущий токен авторизации (для HTTP-запросов, например /keys).
+/// null — не авторизован.
+class AuthTokenNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void set(String? token) => state = token;
+}
+
+final authTokenProvider =
+    NotifierProvider<AuthTokenNotifier, String?>(AuthTokenNotifier.new);

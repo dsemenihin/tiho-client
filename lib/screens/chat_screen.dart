@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:libsignal/libsignal.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
@@ -24,6 +25,7 @@ import '../providers/link_preview_provider.dart';
 import '../providers/messages_provider.dart';
 import '../providers/notifications_provider.dart';
 import '../providers/outbox_provider.dart';
+import '../providers/untrusted_provider.dart';
 import '../providers/presence_provider.dart';
 import '../providers/profiles_provider.dart';
 import '../providers/reactions_provider.dart';
@@ -1419,6 +1421,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
         : (widget.opponentId ??
             members.firstWhere((m) => m != myId, orElse: () => ''));
 
+    // TOFU: как только собеседник помечен «ключ изменился» — показываем
+    // диалог подтверждения (один раз на собеседника).
+    ref.listen<Map<String, String>>(pendingUntrustedProvider, (prev, next) {
+      final opp = opponentId;
+      if (opp == null) return;
+      if (next.containsKey(opp) && !(prev?.containsKey(opp) ?? false)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _showTofuDialog(opp);
+        });
+      }
+    });
+
     final presenceInfo =
         opponentId != null ? ref.watch(presenceProvider)[opponentId] : null;
     final online = presenceInfo?.online ?? false;
@@ -1513,6 +1527,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
           ],
         ),
         actions: [
+          // Щит — отпечаток ключа собеседника (E2E, TOFU). Только для 1:1.
+          if (opponentId != null)
+            IconButton(
+              icon: const Icon(Icons.verified_user_outlined),
+              tooltip: 'Безопасность',
+              onPressed: () => _showSecuritySheet(opponentId),
+            ),
           // Карандаш — редактирование группы (название и аватарка),
           // левее «урны» (очистка локальной истории).
           if (isGroup)
@@ -1565,7 +1586,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                             if (reply != null)
                               _replyBlock(reply, isDark, _scrollToSeq),
                             if (hasMedia) _mediaBubble(m, isDark),
-                            if (m.payload.isNotEmpty)
+                            // Не удалось расшифровать входящее (enc=signal_error):
+                            // показываем предупреждение и кнопку запроса ключей.
+                            if (m.enc == 'signal_error')
+                              _signalErrorBlock(m, isDark, opponentId),
+                            if (m.payload.isNotEmpty &&
+                                m.enc != 'signal_error')
                               _buildMessageText(m.payload, isDark),
                             if (m.payload.isNotEmpty)
                               _previewBlock(m.payload, isDark),
@@ -1613,7 +1639,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                                   // иконки статуса, только пока сообщение
                                   // не ушло получателю.
                                   if (m.status == 'pending' ||
-                                      m.status == 'queued')
+                                      m.status == 'queued' ||
+                                      m.status == 'waiting_keys')
                                     GestureDetector(
                                       onTap: () => ref
                                           .read(outboxProvider.notifier)
@@ -2033,12 +2060,243 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     }
   }
 
+  // ---------- E2E: безопасность (TOFU, signal_error) ----------
+
+  /// Форматирует fingerprint (60 цифр) в 12 групп по 5 цифр через пробел.
+  String _formatFingerprint(String raw) {
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    final groups = <String>[];
+    for (var i = 0; i < digits.length; i += 5) {
+      final end = (i + 5 < digits.length) ? i + 5 : digits.length;
+      groups.add(digits.substring(i, end));
+    }
+    return groups.join(' ');
+  }
+
+  /// Показывает диалог подтверждения смены identity key собеседника (TOFU).
+  /// «Подтвердить» → trustIdentity + resendAll; «Отмена» → сообщение
+  /// остаётся в статусе untrusted_identity (можно передумать позже).
+  Future<void> _showTofuDialog(String opponentId) async {
+    final signal = ref.read(signalServiceProvider);
+    if (signal == null) return;
+    final remote = ProtocolAddress(name: opponentId, deviceId: 1);
+
+    // Fingerprint нового ключа (если уже сохранён в БД).
+    final fp = await signal.fingerprint(remote);
+    if (!mounted) return;
+
+    final name = displayNameOf(_profiles(), opponentId);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Ключ безопасности изменился'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'У собеседника «$name» изменился ключ шифрования. '
+              'Это происходит при переустановке приложения или входе '
+              'с нового устройства.',
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Сверьте отпечаток ключа с собеседником по другому каналу. '
+              'Если он совпадает — подтвердите.',
+            ),
+            if (fp != null) ...[
+              const SizedBox(height: 12),
+              SelectableText(
+                _formatFingerprint(fp),
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 16,
+                  letterSpacing: 1,
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Подтвердить'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    // Подтверждаем новый ключ: берём свежий bundle и сохраняем его ключ.
+    final token = await _token();
+    if (token == null) return;
+    final bundle = await signal.fetchBundle(token: token, userId: opponentId);
+    if (bundle == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось получить ключ собеседника')),
+        );
+      }
+      return;
+    }
+    await signal.trustIdentity(
+      remote,
+      PublicKey.deserialize(bytes: bundle.identityKey()),
+    );
+    if (!mounted) return;
+    ref.read(pendingUntrustedProvider.notifier).clear(opponentId);
+    // Повторяем отправку отложенных сообщений с новым ключом.
+    await ref.read(outboxProvider.notifier).resendAll();
+  }
+
+  /// Запрос ключей собеседника (кнопка «Запросить ключи» у signal_error).
+  /// Шлём key_request и переводим сообщение в waiting_keys.
+  Future<void> _requestKeys(Message m, String opponentId) async {
+    final ok = ref.read(wsClientProvider).sendKeyRequest(to: opponentId);
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Нет соединения с сервером')),
+        );
+      }
+      return;
+    }
+    final db = ref.read(databaseProvider);
+    if (db != null) {
+      await db.updateMessageStatusByClientMsgId(m.clientMsgId, 'waiting_keys');
+    }
+  }
+
+  /// Показывает fingerprint собеседника (кнопка «Безопасность» в шапке).
+  Future<void> _showSecuritySheet(String opponentId) async {
+    final signal = ref.read(signalServiceProvider);
+    if (signal == null) return;
+    final remote = ProtocolAddress(name: opponentId, deviceId: 1);
+    final fp = await signal.fingerprint(remote);
+    if (!mounted) return;
+    final name = displayNameOf(_profiles(), opponentId);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Безопасность',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Отпечаток ключа с «$name». Сверьте его с собеседником '
+                  'по другому каналу — если совпадает, переписка защищена.',
+                  style: const TextStyle(fontSize: 16),
+                ),
+                const SizedBox(height: 12),
+                if (fp != null)
+                  SelectableText(
+                    _formatFingerprint(fp),
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 16,
+                      letterSpacing: 1,
+                    ),
+                  )
+                else
+                  const Text(
+                    'Ключ собеседника ещё не получен (сессии нет).',
+                    style: TextStyle(fontSize: 16),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Блок «не удалось расшифровать» для входящего сообщения (enc=signal_error).
+  /// Показывает предупреждение и кнопку «Запросить ключи» (шлёт key_request).
+  Widget _signalErrorBlock(Message m, bool isDark, String? opponentId) {
+    final color = isDark ? _darkTime : Colors.black54;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.red.withValues(alpha: isDark ? 0.15 : 0.08),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.red.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.lock_outline, size: 20, color: Colors.red),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'Не удалось расшифровать сообщение',
+                  style: TextStyle(
+                    fontSize: 16,
+                    color: isDark ? _darkMsgText : Colors.black87,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (opponentId != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(Icons.vpn_key_outlined, size: 18),
+                label: const Text(
+                  'Запросить ключи',
+                  style: TextStyle(fontSize: 16),
+                ),
+                onPressed: () => _requestKeys(m, opponentId),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Ключ собеседника недоступен.',
+                style: TextStyle(fontSize: 14, color: color),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   IconData _statusIcon(String status) {
     switch (status) {
       case 'read':
         return Icons.done_all;
       case 'delivered':
         return Icons.check;
+      case 'waiting_keys':
+        // Ждём ключи собеседника для E2E — сообщение ещё не отправлено.
+        return Icons.vpn_key_outlined;
+      case 'untrusted_identity':
+        // Ключ собеседника изменился — ждём подтверждения (TOFU).
+        return Icons.gpp_maybe;
       default:
         return Icons.schedule;
     }

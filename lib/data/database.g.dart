@@ -2931,6 +2931,1713 @@ class ProfilesCompanion extends UpdateCompanion<Profile> {
   }
 }
 
+class $SignalLocalIdentityRowsTable extends SignalLocalIdentityRows
+    with TableInfo<$SignalLocalIdentityRowsTable, SignalLocalIdentityRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SignalLocalIdentityRowsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _identityKeyPairMeta = const VerificationMeta(
+    'identityKeyPair',
+  );
+  @override
+  late final GeneratedColumn<Uint8List> identityKeyPair =
+      GeneratedColumn<Uint8List>(
+        'identity_key_pair',
+        aliasedName,
+        false,
+        type: DriftSqlType.blob,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _registrationIdMeta = const VerificationMeta(
+    'registrationId',
+  );
+  @override
+  late final GeneratedColumn<int> registrationId = GeneratedColumn<int>(
+    'registration_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, identityKeyPair, registrationId];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'signal_identity';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SignalLocalIdentityRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('identity_key_pair')) {
+      context.handle(
+        _identityKeyPairMeta,
+        identityKeyPair.isAcceptableOrUnknown(
+          data['identity_key_pair']!,
+          _identityKeyPairMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_identityKeyPairMeta);
+    }
+    if (data.containsKey('registration_id')) {
+      context.handle(
+        _registrationIdMeta,
+        registrationId.isAcceptableOrUnknown(
+          data['registration_id']!,
+          _registrationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_registrationIdMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  SignalLocalIdentityRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SignalLocalIdentityRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      identityKeyPair: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}identity_key_pair'],
+      )!,
+      registrationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}registration_id'],
+      )!,
+    );
+  }
+
+  @override
+  $SignalLocalIdentityRowsTable createAlias(String alias) {
+    return $SignalLocalIdentityRowsTable(attachedDatabase, alias);
+  }
+}
+
+class SignalLocalIdentityRow extends DataClass
+    implements Insertable<SignalLocalIdentityRow> {
+  final int id;
+  final Uint8List identityKeyPair;
+  final int registrationId;
+  const SignalLocalIdentityRow({
+    required this.id,
+    required this.identityKeyPair,
+    required this.registrationId,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['identity_key_pair'] = Variable<Uint8List>(identityKeyPair);
+    map['registration_id'] = Variable<int>(registrationId);
+    return map;
+  }
+
+  SignalLocalIdentityRowsCompanion toCompanion(bool nullToAbsent) {
+    return SignalLocalIdentityRowsCompanion(
+      id: Value(id),
+      identityKeyPair: Value(identityKeyPair),
+      registrationId: Value(registrationId),
+    );
+  }
+
+  factory SignalLocalIdentityRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SignalLocalIdentityRow(
+      id: serializer.fromJson<int>(json['id']),
+      identityKeyPair: serializer.fromJson<Uint8List>(json['identityKeyPair']),
+      registrationId: serializer.fromJson<int>(json['registrationId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'identityKeyPair': serializer.toJson<Uint8List>(identityKeyPair),
+      'registrationId': serializer.toJson<int>(registrationId),
+    };
+  }
+
+  SignalLocalIdentityRow copyWith({
+    int? id,
+    Uint8List? identityKeyPair,
+    int? registrationId,
+  }) => SignalLocalIdentityRow(
+    id: id ?? this.id,
+    identityKeyPair: identityKeyPair ?? this.identityKeyPair,
+    registrationId: registrationId ?? this.registrationId,
+  );
+  SignalLocalIdentityRow copyWithCompanion(
+    SignalLocalIdentityRowsCompanion data,
+  ) {
+    return SignalLocalIdentityRow(
+      id: data.id.present ? data.id.value : this.id,
+      identityKeyPair: data.identityKeyPair.present
+          ? data.identityKeyPair.value
+          : this.identityKeyPair,
+      registrationId: data.registrationId.present
+          ? data.registrationId.value
+          : this.registrationId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalLocalIdentityRow(')
+          ..write('id: $id, ')
+          ..write('identityKeyPair: $identityKeyPair, ')
+          ..write('registrationId: $registrationId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, $driftBlobEquality.hash(identityKeyPair), registrationId);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SignalLocalIdentityRow &&
+          other.id == this.id &&
+          $driftBlobEquality.equals(
+            other.identityKeyPair,
+            this.identityKeyPair,
+          ) &&
+          other.registrationId == this.registrationId);
+}
+
+class SignalLocalIdentityRowsCompanion
+    extends UpdateCompanion<SignalLocalIdentityRow> {
+  final Value<int> id;
+  final Value<Uint8List> identityKeyPair;
+  final Value<int> registrationId;
+  const SignalLocalIdentityRowsCompanion({
+    this.id = const Value.absent(),
+    this.identityKeyPair = const Value.absent(),
+    this.registrationId = const Value.absent(),
+  });
+  SignalLocalIdentityRowsCompanion.insert({
+    this.id = const Value.absent(),
+    required Uint8List identityKeyPair,
+    required int registrationId,
+  }) : identityKeyPair = Value(identityKeyPair),
+       registrationId = Value(registrationId);
+  static Insertable<SignalLocalIdentityRow> custom({
+    Expression<int>? id,
+    Expression<Uint8List>? identityKeyPair,
+    Expression<int>? registrationId,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (identityKeyPair != null) 'identity_key_pair': identityKeyPair,
+      if (registrationId != null) 'registration_id': registrationId,
+    });
+  }
+
+  SignalLocalIdentityRowsCompanion copyWith({
+    Value<int>? id,
+    Value<Uint8List>? identityKeyPair,
+    Value<int>? registrationId,
+  }) {
+    return SignalLocalIdentityRowsCompanion(
+      id: id ?? this.id,
+      identityKeyPair: identityKeyPair ?? this.identityKeyPair,
+      registrationId: registrationId ?? this.registrationId,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (identityKeyPair.present) {
+      map['identity_key_pair'] = Variable<Uint8List>(identityKeyPair.value);
+    }
+    if (registrationId.present) {
+      map['registration_id'] = Variable<int>(registrationId.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalLocalIdentityRowsCompanion(')
+          ..write('id: $id, ')
+          ..write('identityKeyPair: $identityKeyPair, ')
+          ..write('registrationId: $registrationId')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SignalSessionsTable extends SignalSessions
+    with TableInfo<$SignalSessionsTable, SignalSession> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SignalSessionsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _addressMeta = const VerificationMeta(
+    'address',
+  );
+  @override
+  late final GeneratedColumn<String> address = GeneratedColumn<String>(
+    'address',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _recordMeta = const VerificationMeta('record');
+  @override
+  late final GeneratedColumn<Uint8List> record = GeneratedColumn<Uint8List>(
+    'record',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [address, record];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'signal_sessions';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SignalSession> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('address')) {
+      context.handle(
+        _addressMeta,
+        address.isAcceptableOrUnknown(data['address']!, _addressMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_addressMeta);
+    }
+    if (data.containsKey('record')) {
+      context.handle(
+        _recordMeta,
+        record.isAcceptableOrUnknown(data['record']!, _recordMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_recordMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {address};
+  @override
+  SignalSession map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SignalSession(
+      address: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}address'],
+      )!,
+      record: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}record'],
+      )!,
+    );
+  }
+
+  @override
+  $SignalSessionsTable createAlias(String alias) {
+    return $SignalSessionsTable(attachedDatabase, alias);
+  }
+}
+
+class SignalSession extends DataClass implements Insertable<SignalSession> {
+  final String address;
+  final Uint8List record;
+  const SignalSession({required this.address, required this.record});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['address'] = Variable<String>(address);
+    map['record'] = Variable<Uint8List>(record);
+    return map;
+  }
+
+  SignalSessionsCompanion toCompanion(bool nullToAbsent) {
+    return SignalSessionsCompanion(
+      address: Value(address),
+      record: Value(record),
+    );
+  }
+
+  factory SignalSession.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SignalSession(
+      address: serializer.fromJson<String>(json['address']),
+      record: serializer.fromJson<Uint8List>(json['record']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'address': serializer.toJson<String>(address),
+      'record': serializer.toJson<Uint8List>(record),
+    };
+  }
+
+  SignalSession copyWith({String? address, Uint8List? record}) => SignalSession(
+    address: address ?? this.address,
+    record: record ?? this.record,
+  );
+  SignalSession copyWithCompanion(SignalSessionsCompanion data) {
+    return SignalSession(
+      address: data.address.present ? data.address.value : this.address,
+      record: data.record.present ? data.record.value : this.record,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalSession(')
+          ..write('address: $address, ')
+          ..write('record: $record')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(address, $driftBlobEquality.hash(record));
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SignalSession &&
+          other.address == this.address &&
+          $driftBlobEquality.equals(other.record, this.record));
+}
+
+class SignalSessionsCompanion extends UpdateCompanion<SignalSession> {
+  final Value<String> address;
+  final Value<Uint8List> record;
+  final Value<int> rowid;
+  const SignalSessionsCompanion({
+    this.address = const Value.absent(),
+    this.record = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SignalSessionsCompanion.insert({
+    required String address,
+    required Uint8List record,
+    this.rowid = const Value.absent(),
+  }) : address = Value(address),
+       record = Value(record);
+  static Insertable<SignalSession> custom({
+    Expression<String>? address,
+    Expression<Uint8List>? record,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (address != null) 'address': address,
+      if (record != null) 'record': record,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SignalSessionsCompanion copyWith({
+    Value<String>? address,
+    Value<Uint8List>? record,
+    Value<int>? rowid,
+  }) {
+    return SignalSessionsCompanion(
+      address: address ?? this.address,
+      record: record ?? this.record,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (address.present) {
+      map['address'] = Variable<String>(address.value);
+    }
+    if (record.present) {
+      map['record'] = Variable<Uint8List>(record.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalSessionsCompanion(')
+          ..write('address: $address, ')
+          ..write('record: $record, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SignalPreKeysTable extends SignalPreKeys
+    with TableInfo<$SignalPreKeysTable, SignalPreKey> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SignalPreKeysTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _preKeyIdMeta = const VerificationMeta(
+    'preKeyId',
+  );
+  @override
+  late final GeneratedColumn<int> preKeyId = GeneratedColumn<int>(
+    'pre_key_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _recordMeta = const VerificationMeta('record');
+  @override
+  late final GeneratedColumn<Uint8List> record = GeneratedColumn<Uint8List>(
+    'record',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [preKeyId, record];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'signal_pre_keys';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SignalPreKey> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('pre_key_id')) {
+      context.handle(
+        _preKeyIdMeta,
+        preKeyId.isAcceptableOrUnknown(data['pre_key_id']!, _preKeyIdMeta),
+      );
+    }
+    if (data.containsKey('record')) {
+      context.handle(
+        _recordMeta,
+        record.isAcceptableOrUnknown(data['record']!, _recordMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_recordMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {preKeyId};
+  @override
+  SignalPreKey map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SignalPreKey(
+      preKeyId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}pre_key_id'],
+      )!,
+      record: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}record'],
+      )!,
+    );
+  }
+
+  @override
+  $SignalPreKeysTable createAlias(String alias) {
+    return $SignalPreKeysTable(attachedDatabase, alias);
+  }
+}
+
+class SignalPreKey extends DataClass implements Insertable<SignalPreKey> {
+  final int preKeyId;
+  final Uint8List record;
+  const SignalPreKey({required this.preKeyId, required this.record});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['pre_key_id'] = Variable<int>(preKeyId);
+    map['record'] = Variable<Uint8List>(record);
+    return map;
+  }
+
+  SignalPreKeysCompanion toCompanion(bool nullToAbsent) {
+    return SignalPreKeysCompanion(
+      preKeyId: Value(preKeyId),
+      record: Value(record),
+    );
+  }
+
+  factory SignalPreKey.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SignalPreKey(
+      preKeyId: serializer.fromJson<int>(json['preKeyId']),
+      record: serializer.fromJson<Uint8List>(json['record']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'preKeyId': serializer.toJson<int>(preKeyId),
+      'record': serializer.toJson<Uint8List>(record),
+    };
+  }
+
+  SignalPreKey copyWith({int? preKeyId, Uint8List? record}) => SignalPreKey(
+    preKeyId: preKeyId ?? this.preKeyId,
+    record: record ?? this.record,
+  );
+  SignalPreKey copyWithCompanion(SignalPreKeysCompanion data) {
+    return SignalPreKey(
+      preKeyId: data.preKeyId.present ? data.preKeyId.value : this.preKeyId,
+      record: data.record.present ? data.record.value : this.record,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalPreKey(')
+          ..write('preKeyId: $preKeyId, ')
+          ..write('record: $record')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(preKeyId, $driftBlobEquality.hash(record));
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SignalPreKey &&
+          other.preKeyId == this.preKeyId &&
+          $driftBlobEquality.equals(other.record, this.record));
+}
+
+class SignalPreKeysCompanion extends UpdateCompanion<SignalPreKey> {
+  final Value<int> preKeyId;
+  final Value<Uint8List> record;
+  const SignalPreKeysCompanion({
+    this.preKeyId = const Value.absent(),
+    this.record = const Value.absent(),
+  });
+  SignalPreKeysCompanion.insert({
+    this.preKeyId = const Value.absent(),
+    required Uint8List record,
+  }) : record = Value(record);
+  static Insertable<SignalPreKey> custom({
+    Expression<int>? preKeyId,
+    Expression<Uint8List>? record,
+  }) {
+    return RawValuesInsertable({
+      if (preKeyId != null) 'pre_key_id': preKeyId,
+      if (record != null) 'record': record,
+    });
+  }
+
+  SignalPreKeysCompanion copyWith({
+    Value<int>? preKeyId,
+    Value<Uint8List>? record,
+  }) {
+    return SignalPreKeysCompanion(
+      preKeyId: preKeyId ?? this.preKeyId,
+      record: record ?? this.record,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (preKeyId.present) {
+      map['pre_key_id'] = Variable<int>(preKeyId.value);
+    }
+    if (record.present) {
+      map['record'] = Variable<Uint8List>(record.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalPreKeysCompanion(')
+          ..write('preKeyId: $preKeyId, ')
+          ..write('record: $record')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SignalSignedPreKeysTable extends SignalSignedPreKeys
+    with TableInfo<$SignalSignedPreKeysTable, SignalSignedPreKey> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SignalSignedPreKeysTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _signedPreKeyIdMeta = const VerificationMeta(
+    'signedPreKeyId',
+  );
+  @override
+  late final GeneratedColumn<int> signedPreKeyId = GeneratedColumn<int>(
+    'signed_pre_key_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _recordMeta = const VerificationMeta('record');
+  @override
+  late final GeneratedColumn<Uint8List> record = GeneratedColumn<Uint8List>(
+    'record',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [signedPreKeyId, record];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'signal_signed_pre_keys';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SignalSignedPreKey> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('signed_pre_key_id')) {
+      context.handle(
+        _signedPreKeyIdMeta,
+        signedPreKeyId.isAcceptableOrUnknown(
+          data['signed_pre_key_id']!,
+          _signedPreKeyIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('record')) {
+      context.handle(
+        _recordMeta,
+        record.isAcceptableOrUnknown(data['record']!, _recordMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_recordMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {signedPreKeyId};
+  @override
+  SignalSignedPreKey map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SignalSignedPreKey(
+      signedPreKeyId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}signed_pre_key_id'],
+      )!,
+      record: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}record'],
+      )!,
+    );
+  }
+
+  @override
+  $SignalSignedPreKeysTable createAlias(String alias) {
+    return $SignalSignedPreKeysTable(attachedDatabase, alias);
+  }
+}
+
+class SignalSignedPreKey extends DataClass
+    implements Insertable<SignalSignedPreKey> {
+  final int signedPreKeyId;
+  final Uint8List record;
+  const SignalSignedPreKey({
+    required this.signedPreKeyId,
+    required this.record,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['signed_pre_key_id'] = Variable<int>(signedPreKeyId);
+    map['record'] = Variable<Uint8List>(record);
+    return map;
+  }
+
+  SignalSignedPreKeysCompanion toCompanion(bool nullToAbsent) {
+    return SignalSignedPreKeysCompanion(
+      signedPreKeyId: Value(signedPreKeyId),
+      record: Value(record),
+    );
+  }
+
+  factory SignalSignedPreKey.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SignalSignedPreKey(
+      signedPreKeyId: serializer.fromJson<int>(json['signedPreKeyId']),
+      record: serializer.fromJson<Uint8List>(json['record']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'signedPreKeyId': serializer.toJson<int>(signedPreKeyId),
+      'record': serializer.toJson<Uint8List>(record),
+    };
+  }
+
+  SignalSignedPreKey copyWith({int? signedPreKeyId, Uint8List? record}) =>
+      SignalSignedPreKey(
+        signedPreKeyId: signedPreKeyId ?? this.signedPreKeyId,
+        record: record ?? this.record,
+      );
+  SignalSignedPreKey copyWithCompanion(SignalSignedPreKeysCompanion data) {
+    return SignalSignedPreKey(
+      signedPreKeyId: data.signedPreKeyId.present
+          ? data.signedPreKeyId.value
+          : this.signedPreKeyId,
+      record: data.record.present ? data.record.value : this.record,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalSignedPreKey(')
+          ..write('signedPreKeyId: $signedPreKeyId, ')
+          ..write('record: $record')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(signedPreKeyId, $driftBlobEquality.hash(record));
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SignalSignedPreKey &&
+          other.signedPreKeyId == this.signedPreKeyId &&
+          $driftBlobEquality.equals(other.record, this.record));
+}
+
+class SignalSignedPreKeysCompanion extends UpdateCompanion<SignalSignedPreKey> {
+  final Value<int> signedPreKeyId;
+  final Value<Uint8List> record;
+  const SignalSignedPreKeysCompanion({
+    this.signedPreKeyId = const Value.absent(),
+    this.record = const Value.absent(),
+  });
+  SignalSignedPreKeysCompanion.insert({
+    this.signedPreKeyId = const Value.absent(),
+    required Uint8List record,
+  }) : record = Value(record);
+  static Insertable<SignalSignedPreKey> custom({
+    Expression<int>? signedPreKeyId,
+    Expression<Uint8List>? record,
+  }) {
+    return RawValuesInsertable({
+      if (signedPreKeyId != null) 'signed_pre_key_id': signedPreKeyId,
+      if (record != null) 'record': record,
+    });
+  }
+
+  SignalSignedPreKeysCompanion copyWith({
+    Value<int>? signedPreKeyId,
+    Value<Uint8List>? record,
+  }) {
+    return SignalSignedPreKeysCompanion(
+      signedPreKeyId: signedPreKeyId ?? this.signedPreKeyId,
+      record: record ?? this.record,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (signedPreKeyId.present) {
+      map['signed_pre_key_id'] = Variable<int>(signedPreKeyId.value);
+    }
+    if (record.present) {
+      map['record'] = Variable<Uint8List>(record.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalSignedPreKeysCompanion(')
+          ..write('signedPreKeyId: $signedPreKeyId, ')
+          ..write('record: $record')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SignalKyberPreKeysTable extends SignalKyberPreKeys
+    with TableInfo<$SignalKyberPreKeysTable, SignalKyberPreKey> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SignalKyberPreKeysTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _kyberPreKeyIdMeta = const VerificationMeta(
+    'kyberPreKeyId',
+  );
+  @override
+  late final GeneratedColumn<int> kyberPreKeyId = GeneratedColumn<int>(
+    'kyber_pre_key_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _recordMeta = const VerificationMeta('record');
+  @override
+  late final GeneratedColumn<Uint8List> record = GeneratedColumn<Uint8List>(
+    'record',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _usedMeta = const VerificationMeta('used');
+  @override
+  late final GeneratedColumn<bool> used = GeneratedColumn<bool>(
+    'used',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("used" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [kyberPreKeyId, record, used];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'signal_kyber_pre_keys';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SignalKyberPreKey> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('kyber_pre_key_id')) {
+      context.handle(
+        _kyberPreKeyIdMeta,
+        kyberPreKeyId.isAcceptableOrUnknown(
+          data['kyber_pre_key_id']!,
+          _kyberPreKeyIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('record')) {
+      context.handle(
+        _recordMeta,
+        record.isAcceptableOrUnknown(data['record']!, _recordMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_recordMeta);
+    }
+    if (data.containsKey('used')) {
+      context.handle(
+        _usedMeta,
+        used.isAcceptableOrUnknown(data['used']!, _usedMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {kyberPreKeyId};
+  @override
+  SignalKyberPreKey map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SignalKyberPreKey(
+      kyberPreKeyId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}kyber_pre_key_id'],
+      )!,
+      record: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}record'],
+      )!,
+      used: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}used'],
+      )!,
+    );
+  }
+
+  @override
+  $SignalKyberPreKeysTable createAlias(String alias) {
+    return $SignalKyberPreKeysTable(attachedDatabase, alias);
+  }
+}
+
+class SignalKyberPreKey extends DataClass
+    implements Insertable<SignalKyberPreKey> {
+  final int kyberPreKeyId;
+  final Uint8List record;
+  final bool used;
+  const SignalKyberPreKey({
+    required this.kyberPreKeyId,
+    required this.record,
+    required this.used,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['kyber_pre_key_id'] = Variable<int>(kyberPreKeyId);
+    map['record'] = Variable<Uint8List>(record);
+    map['used'] = Variable<bool>(used);
+    return map;
+  }
+
+  SignalKyberPreKeysCompanion toCompanion(bool nullToAbsent) {
+    return SignalKyberPreKeysCompanion(
+      kyberPreKeyId: Value(kyberPreKeyId),
+      record: Value(record),
+      used: Value(used),
+    );
+  }
+
+  factory SignalKyberPreKey.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SignalKyberPreKey(
+      kyberPreKeyId: serializer.fromJson<int>(json['kyberPreKeyId']),
+      record: serializer.fromJson<Uint8List>(json['record']),
+      used: serializer.fromJson<bool>(json['used']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'kyberPreKeyId': serializer.toJson<int>(kyberPreKeyId),
+      'record': serializer.toJson<Uint8List>(record),
+      'used': serializer.toJson<bool>(used),
+    };
+  }
+
+  SignalKyberPreKey copyWith({
+    int? kyberPreKeyId,
+    Uint8List? record,
+    bool? used,
+  }) => SignalKyberPreKey(
+    kyberPreKeyId: kyberPreKeyId ?? this.kyberPreKeyId,
+    record: record ?? this.record,
+    used: used ?? this.used,
+  );
+  SignalKyberPreKey copyWithCompanion(SignalKyberPreKeysCompanion data) {
+    return SignalKyberPreKey(
+      kyberPreKeyId: data.kyberPreKeyId.present
+          ? data.kyberPreKeyId.value
+          : this.kyberPreKeyId,
+      record: data.record.present ? data.record.value : this.record,
+      used: data.used.present ? data.used.value : this.used,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalKyberPreKey(')
+          ..write('kyberPreKeyId: $kyberPreKeyId, ')
+          ..write('record: $record, ')
+          ..write('used: $used')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(kyberPreKeyId, $driftBlobEquality.hash(record), used);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SignalKyberPreKey &&
+          other.kyberPreKeyId == this.kyberPreKeyId &&
+          $driftBlobEquality.equals(other.record, this.record) &&
+          other.used == this.used);
+}
+
+class SignalKyberPreKeysCompanion extends UpdateCompanion<SignalKyberPreKey> {
+  final Value<int> kyberPreKeyId;
+  final Value<Uint8List> record;
+  final Value<bool> used;
+  const SignalKyberPreKeysCompanion({
+    this.kyberPreKeyId = const Value.absent(),
+    this.record = const Value.absent(),
+    this.used = const Value.absent(),
+  });
+  SignalKyberPreKeysCompanion.insert({
+    this.kyberPreKeyId = const Value.absent(),
+    required Uint8List record,
+    this.used = const Value.absent(),
+  }) : record = Value(record);
+  static Insertable<SignalKyberPreKey> custom({
+    Expression<int>? kyberPreKeyId,
+    Expression<Uint8List>? record,
+    Expression<bool>? used,
+  }) {
+    return RawValuesInsertable({
+      if (kyberPreKeyId != null) 'kyber_pre_key_id': kyberPreKeyId,
+      if (record != null) 'record': record,
+      if (used != null) 'used': used,
+    });
+  }
+
+  SignalKyberPreKeysCompanion copyWith({
+    Value<int>? kyberPreKeyId,
+    Value<Uint8List>? record,
+    Value<bool>? used,
+  }) {
+    return SignalKyberPreKeysCompanion(
+      kyberPreKeyId: kyberPreKeyId ?? this.kyberPreKeyId,
+      record: record ?? this.record,
+      used: used ?? this.used,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (kyberPreKeyId.present) {
+      map['kyber_pre_key_id'] = Variable<int>(kyberPreKeyId.value);
+    }
+    if (record.present) {
+      map['record'] = Variable<Uint8List>(record.value);
+    }
+    if (used.present) {
+      map['used'] = Variable<bool>(used.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalKyberPreKeysCompanion(')
+          ..write('kyberPreKeyId: $kyberPreKeyId, ')
+          ..write('record: $record, ')
+          ..write('used: $used')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SignalIdentitiesTable extends SignalIdentities
+    with TableInfo<$SignalIdentitiesTable, SignalIdentity> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SignalIdentitiesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _addressMeta = const VerificationMeta(
+    'address',
+  );
+  @override
+  late final GeneratedColumn<String> address = GeneratedColumn<String>(
+    'address',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _identityKeyMeta = const VerificationMeta(
+    'identityKey',
+  );
+  @override
+  late final GeneratedColumn<Uint8List> identityKey =
+      GeneratedColumn<Uint8List>(
+        'identity_key',
+        aliasedName,
+        false,
+        type: DriftSqlType.blob,
+        requiredDuringInsert: true,
+      );
+  @override
+  List<GeneratedColumn> get $columns => [address, identityKey];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'signal_identities';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SignalIdentity> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('address')) {
+      context.handle(
+        _addressMeta,
+        address.isAcceptableOrUnknown(data['address']!, _addressMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_addressMeta);
+    }
+    if (data.containsKey('identity_key')) {
+      context.handle(
+        _identityKeyMeta,
+        identityKey.isAcceptableOrUnknown(
+          data['identity_key']!,
+          _identityKeyMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_identityKeyMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {address};
+  @override
+  SignalIdentity map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SignalIdentity(
+      address: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}address'],
+      )!,
+      identityKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}identity_key'],
+      )!,
+    );
+  }
+
+  @override
+  $SignalIdentitiesTable createAlias(String alias) {
+    return $SignalIdentitiesTable(attachedDatabase, alias);
+  }
+}
+
+class SignalIdentity extends DataClass implements Insertable<SignalIdentity> {
+  final String address;
+  final Uint8List identityKey;
+  const SignalIdentity({required this.address, required this.identityKey});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['address'] = Variable<String>(address);
+    map['identity_key'] = Variable<Uint8List>(identityKey);
+    return map;
+  }
+
+  SignalIdentitiesCompanion toCompanion(bool nullToAbsent) {
+    return SignalIdentitiesCompanion(
+      address: Value(address),
+      identityKey: Value(identityKey),
+    );
+  }
+
+  factory SignalIdentity.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SignalIdentity(
+      address: serializer.fromJson<String>(json['address']),
+      identityKey: serializer.fromJson<Uint8List>(json['identityKey']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'address': serializer.toJson<String>(address),
+      'identityKey': serializer.toJson<Uint8List>(identityKey),
+    };
+  }
+
+  SignalIdentity copyWith({String? address, Uint8List? identityKey}) =>
+      SignalIdentity(
+        address: address ?? this.address,
+        identityKey: identityKey ?? this.identityKey,
+      );
+  SignalIdentity copyWithCompanion(SignalIdentitiesCompanion data) {
+    return SignalIdentity(
+      address: data.address.present ? data.address.value : this.address,
+      identityKey: data.identityKey.present
+          ? data.identityKey.value
+          : this.identityKey,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalIdentity(')
+          ..write('address: $address, ')
+          ..write('identityKey: $identityKey')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(address, $driftBlobEquality.hash(identityKey));
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SignalIdentity &&
+          other.address == this.address &&
+          $driftBlobEquality.equals(other.identityKey, this.identityKey));
+}
+
+class SignalIdentitiesCompanion extends UpdateCompanion<SignalIdentity> {
+  final Value<String> address;
+  final Value<Uint8List> identityKey;
+  final Value<int> rowid;
+  const SignalIdentitiesCompanion({
+    this.address = const Value.absent(),
+    this.identityKey = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SignalIdentitiesCompanion.insert({
+    required String address,
+    required Uint8List identityKey,
+    this.rowid = const Value.absent(),
+  }) : address = Value(address),
+       identityKey = Value(identityKey);
+  static Insertable<SignalIdentity> custom({
+    Expression<String>? address,
+    Expression<Uint8List>? identityKey,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (address != null) 'address': address,
+      if (identityKey != null) 'identity_key': identityKey,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SignalIdentitiesCompanion copyWith({
+    Value<String>? address,
+    Value<Uint8List>? identityKey,
+    Value<int>? rowid,
+  }) {
+    return SignalIdentitiesCompanion(
+      address: address ?? this.address,
+      identityKey: identityKey ?? this.identityKey,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (address.present) {
+      map['address'] = Variable<String>(address.value);
+    }
+    if (identityKey.present) {
+      map['identity_key'] = Variable<Uint8List>(identityKey.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalIdentitiesCompanion(')
+          ..write('address: $address, ')
+          ..write('identityKey: $identityKey, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SignalSenderKeysTable extends SignalSenderKeys
+    with TableInfo<$SignalSenderKeysTable, SignalSenderKey> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SignalSenderKeysTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _senderMeta = const VerificationMeta('sender');
+  @override
+  late final GeneratedColumn<String> sender = GeneratedColumn<String>(
+    'sender',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deviceIdMeta = const VerificationMeta(
+    'deviceId',
+  );
+  @override
+  late final GeneratedColumn<int> deviceId = GeneratedColumn<int>(
+    'device_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _distributionIdMeta = const VerificationMeta(
+    'distributionId',
+  );
+  @override
+  late final GeneratedColumn<String> distributionId = GeneratedColumn<String>(
+    'distribution_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _recordMeta = const VerificationMeta('record');
+  @override
+  late final GeneratedColumn<Uint8List> record = GeneratedColumn<Uint8List>(
+    'record',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    sender,
+    deviceId,
+    distributionId,
+    record,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'signal_sender_keys';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SignalSenderKey> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('sender')) {
+      context.handle(
+        _senderMeta,
+        sender.isAcceptableOrUnknown(data['sender']!, _senderMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_senderMeta);
+    }
+    if (data.containsKey('device_id')) {
+      context.handle(
+        _deviceIdMeta,
+        deviceId.isAcceptableOrUnknown(data['device_id']!, _deviceIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_deviceIdMeta);
+    }
+    if (data.containsKey('distribution_id')) {
+      context.handle(
+        _distributionIdMeta,
+        distributionId.isAcceptableOrUnknown(
+          data['distribution_id']!,
+          _distributionIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_distributionIdMeta);
+    }
+    if (data.containsKey('record')) {
+      context.handle(
+        _recordMeta,
+        record.isAcceptableOrUnknown(data['record']!, _recordMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_recordMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {sender, deviceId, distributionId};
+  @override
+  SignalSenderKey map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SignalSenderKey(
+      sender: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sender'],
+      )!,
+      deviceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}device_id'],
+      )!,
+      distributionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}distribution_id'],
+      )!,
+      record: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}record'],
+      )!,
+    );
+  }
+
+  @override
+  $SignalSenderKeysTable createAlias(String alias) {
+    return $SignalSenderKeysTable(attachedDatabase, alias);
+  }
+}
+
+class SignalSenderKey extends DataClass implements Insertable<SignalSenderKey> {
+  final String sender;
+  final int deviceId;
+  final String distributionId;
+  final Uint8List record;
+  const SignalSenderKey({
+    required this.sender,
+    required this.deviceId,
+    required this.distributionId,
+    required this.record,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['sender'] = Variable<String>(sender);
+    map['device_id'] = Variable<int>(deviceId);
+    map['distribution_id'] = Variable<String>(distributionId);
+    map['record'] = Variable<Uint8List>(record);
+    return map;
+  }
+
+  SignalSenderKeysCompanion toCompanion(bool nullToAbsent) {
+    return SignalSenderKeysCompanion(
+      sender: Value(sender),
+      deviceId: Value(deviceId),
+      distributionId: Value(distributionId),
+      record: Value(record),
+    );
+  }
+
+  factory SignalSenderKey.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SignalSenderKey(
+      sender: serializer.fromJson<String>(json['sender']),
+      deviceId: serializer.fromJson<int>(json['deviceId']),
+      distributionId: serializer.fromJson<String>(json['distributionId']),
+      record: serializer.fromJson<Uint8List>(json['record']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'sender': serializer.toJson<String>(sender),
+      'deviceId': serializer.toJson<int>(deviceId),
+      'distributionId': serializer.toJson<String>(distributionId),
+      'record': serializer.toJson<Uint8List>(record),
+    };
+  }
+
+  SignalSenderKey copyWith({
+    String? sender,
+    int? deviceId,
+    String? distributionId,
+    Uint8List? record,
+  }) => SignalSenderKey(
+    sender: sender ?? this.sender,
+    deviceId: deviceId ?? this.deviceId,
+    distributionId: distributionId ?? this.distributionId,
+    record: record ?? this.record,
+  );
+  SignalSenderKey copyWithCompanion(SignalSenderKeysCompanion data) {
+    return SignalSenderKey(
+      sender: data.sender.present ? data.sender.value : this.sender,
+      deviceId: data.deviceId.present ? data.deviceId.value : this.deviceId,
+      distributionId: data.distributionId.present
+          ? data.distributionId.value
+          : this.distributionId,
+      record: data.record.present ? data.record.value : this.record,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalSenderKey(')
+          ..write('sender: $sender, ')
+          ..write('deviceId: $deviceId, ')
+          ..write('distributionId: $distributionId, ')
+          ..write('record: $record')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    sender,
+    deviceId,
+    distributionId,
+    $driftBlobEquality.hash(record),
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SignalSenderKey &&
+          other.sender == this.sender &&
+          other.deviceId == this.deviceId &&
+          other.distributionId == this.distributionId &&
+          $driftBlobEquality.equals(other.record, this.record));
+}
+
+class SignalSenderKeysCompanion extends UpdateCompanion<SignalSenderKey> {
+  final Value<String> sender;
+  final Value<int> deviceId;
+  final Value<String> distributionId;
+  final Value<Uint8List> record;
+  final Value<int> rowid;
+  const SignalSenderKeysCompanion({
+    this.sender = const Value.absent(),
+    this.deviceId = const Value.absent(),
+    this.distributionId = const Value.absent(),
+    this.record = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SignalSenderKeysCompanion.insert({
+    required String sender,
+    required int deviceId,
+    required String distributionId,
+    required Uint8List record,
+    this.rowid = const Value.absent(),
+  }) : sender = Value(sender),
+       deviceId = Value(deviceId),
+       distributionId = Value(distributionId),
+       record = Value(record);
+  static Insertable<SignalSenderKey> custom({
+    Expression<String>? sender,
+    Expression<int>? deviceId,
+    Expression<String>? distributionId,
+    Expression<Uint8List>? record,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (sender != null) 'sender': sender,
+      if (deviceId != null) 'device_id': deviceId,
+      if (distributionId != null) 'distribution_id': distributionId,
+      if (record != null) 'record': record,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SignalSenderKeysCompanion copyWith({
+    Value<String>? sender,
+    Value<int>? deviceId,
+    Value<String>? distributionId,
+    Value<Uint8List>? record,
+    Value<int>? rowid,
+  }) {
+    return SignalSenderKeysCompanion(
+      sender: sender ?? this.sender,
+      deviceId: deviceId ?? this.deviceId,
+      distributionId: distributionId ?? this.distributionId,
+      record: record ?? this.record,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (sender.present) {
+      map['sender'] = Variable<String>(sender.value);
+    }
+    if (deviceId.present) {
+      map['device_id'] = Variable<int>(deviceId.value);
+    }
+    if (distributionId.present) {
+      map['distribution_id'] = Variable<String>(distributionId.value);
+    }
+    if (record.present) {
+      map['record'] = Variable<Uint8List>(record.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalSenderKeysCompanion(')
+          ..write('sender: $sender, ')
+          ..write('deviceId: $deviceId, ')
+          ..write('distributionId: $distributionId, ')
+          ..write('record: $record, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -2940,6 +4647,20 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $ReadHwmTable readHwm = $ReadHwmTable(this);
   late final $ReactionsTable reactions = $ReactionsTable(this);
   late final $ProfilesTable profiles = $ProfilesTable(this);
+  late final $SignalLocalIdentityRowsTable signalLocalIdentityRows =
+      $SignalLocalIdentityRowsTable(this);
+  late final $SignalSessionsTable signalSessions = $SignalSessionsTable(this);
+  late final $SignalPreKeysTable signalPreKeys = $SignalPreKeysTable(this);
+  late final $SignalSignedPreKeysTable signalSignedPreKeys =
+      $SignalSignedPreKeysTable(this);
+  late final $SignalKyberPreKeysTable signalKyberPreKeys =
+      $SignalKyberPreKeysTable(this);
+  late final $SignalIdentitiesTable signalIdentities = $SignalIdentitiesTable(
+    this,
+  );
+  late final $SignalSenderKeysTable signalSenderKeys = $SignalSenderKeysTable(
+    this,
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -2951,6 +4672,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     readHwm,
     reactions,
     profiles,
+    signalLocalIdentityRows,
+    signalSessions,
+    signalPreKeys,
+    signalSignedPreKeys,
+    signalKyberPreKeys,
+    signalIdentities,
+    signalSenderKeys,
   ];
 }
 
@@ -4470,6 +6198,1200 @@ typedef $$ProfilesTableProcessedTableManager =
       Profile,
       PrefetchHooks Function()
     >;
+typedef $$SignalLocalIdentityRowsTableCreateCompanionBuilder =
+    SignalLocalIdentityRowsCompanion Function({
+      Value<int> id,
+      required Uint8List identityKeyPair,
+      required int registrationId,
+    });
+typedef $$SignalLocalIdentityRowsTableUpdateCompanionBuilder =
+    SignalLocalIdentityRowsCompanion Function({
+      Value<int> id,
+      Value<Uint8List> identityKeyPair,
+      Value<int> registrationId,
+    });
+
+class $$SignalLocalIdentityRowsTableFilterComposer
+    extends Composer<_$AppDatabase, $SignalLocalIdentityRowsTable> {
+  $$SignalLocalIdentityRowsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get identityKeyPair => $composableBuilder(
+    column: $table.identityKeyPair,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get registrationId => $composableBuilder(
+    column: $table.registrationId,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SignalLocalIdentityRowsTableOrderingComposer
+    extends Composer<_$AppDatabase, $SignalLocalIdentityRowsTable> {
+  $$SignalLocalIdentityRowsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get identityKeyPair => $composableBuilder(
+    column: $table.identityKeyPair,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get registrationId => $composableBuilder(
+    column: $table.registrationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SignalLocalIdentityRowsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SignalLocalIdentityRowsTable> {
+  $$SignalLocalIdentityRowsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get identityKeyPair => $composableBuilder(
+    column: $table.identityKeyPair,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get registrationId => $composableBuilder(
+    column: $table.registrationId,
+    builder: (column) => column,
+  );
+}
+
+class $$SignalLocalIdentityRowsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SignalLocalIdentityRowsTable,
+          SignalLocalIdentityRow,
+          $$SignalLocalIdentityRowsTableFilterComposer,
+          $$SignalLocalIdentityRowsTableOrderingComposer,
+          $$SignalLocalIdentityRowsTableAnnotationComposer,
+          $$SignalLocalIdentityRowsTableCreateCompanionBuilder,
+          $$SignalLocalIdentityRowsTableUpdateCompanionBuilder,
+          (
+            SignalLocalIdentityRow,
+            BaseReferences<
+              _$AppDatabase,
+              $SignalLocalIdentityRowsTable,
+              SignalLocalIdentityRow
+            >,
+          ),
+          SignalLocalIdentityRow,
+          PrefetchHooks Function()
+        > {
+  $$SignalLocalIdentityRowsTableTableManager(
+    _$AppDatabase db,
+    $SignalLocalIdentityRowsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SignalLocalIdentityRowsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$SignalLocalIdentityRowsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$SignalLocalIdentityRowsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<Uint8List> identityKeyPair = const Value.absent(),
+                Value<int> registrationId = const Value.absent(),
+              }) => SignalLocalIdentityRowsCompanion(
+                id: id,
+                identityKeyPair: identityKeyPair,
+                registrationId: registrationId,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required Uint8List identityKeyPair,
+                required int registrationId,
+              }) => SignalLocalIdentityRowsCompanion.insert(
+                id: id,
+                identityKeyPair: identityKeyPair,
+                registrationId: registrationId,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $SignalLocalIdentityRowsTable,
+                    SignalLocalIdentityRow
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $SignalLocalIdentityRowsTable,
+                    SignalLocalIdentityRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SignalLocalIdentityRowsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SignalLocalIdentityRowsTable,
+      SignalLocalIdentityRow,
+      $$SignalLocalIdentityRowsTableFilterComposer,
+      $$SignalLocalIdentityRowsTableOrderingComposer,
+      $$SignalLocalIdentityRowsTableAnnotationComposer,
+      $$SignalLocalIdentityRowsTableCreateCompanionBuilder,
+      $$SignalLocalIdentityRowsTableUpdateCompanionBuilder,
+      (
+        SignalLocalIdentityRow,
+        BaseReferences<
+          _$AppDatabase,
+          $SignalLocalIdentityRowsTable,
+          SignalLocalIdentityRow
+        >,
+      ),
+      SignalLocalIdentityRow,
+      PrefetchHooks Function()
+    >;
+typedef $$SignalSessionsTableCreateCompanionBuilder =
+    SignalSessionsCompanion Function({
+      required String address,
+      required Uint8List record,
+      Value<int> rowid,
+    });
+typedef $$SignalSessionsTableUpdateCompanionBuilder =
+    SignalSessionsCompanion Function({
+      Value<String> address,
+      Value<Uint8List> record,
+      Value<int> rowid,
+    });
+
+class $$SignalSessionsTableFilterComposer
+    extends Composer<_$AppDatabase, $SignalSessionsTable> {
+  $$SignalSessionsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get address => $composableBuilder(
+    column: $table.address,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get record => $composableBuilder(
+    column: $table.record,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SignalSessionsTableOrderingComposer
+    extends Composer<_$AppDatabase, $SignalSessionsTable> {
+  $$SignalSessionsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get address => $composableBuilder(
+    column: $table.address,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get record => $composableBuilder(
+    column: $table.record,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SignalSessionsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SignalSessionsTable> {
+  $$SignalSessionsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get address =>
+      $composableBuilder(column: $table.address, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get record =>
+      $composableBuilder(column: $table.record, builder: (column) => column);
+}
+
+class $$SignalSessionsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SignalSessionsTable,
+          SignalSession,
+          $$SignalSessionsTableFilterComposer,
+          $$SignalSessionsTableOrderingComposer,
+          $$SignalSessionsTableAnnotationComposer,
+          $$SignalSessionsTableCreateCompanionBuilder,
+          $$SignalSessionsTableUpdateCompanionBuilder,
+          (
+            SignalSession,
+            BaseReferences<_$AppDatabase, $SignalSessionsTable, SignalSession>,
+          ),
+          SignalSession,
+          PrefetchHooks Function()
+        > {
+  $$SignalSessionsTableTableManager(
+    _$AppDatabase db,
+    $SignalSessionsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SignalSessionsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SignalSessionsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SignalSessionsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> address = const Value.absent(),
+                Value<Uint8List> record = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SignalSessionsCompanion(
+                address: address,
+                record: record,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String address,
+                required Uint8List record,
+                Value<int> rowid = const Value.absent(),
+              }) => SignalSessionsCompanion.insert(
+                address: address,
+                record: record,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SignalSessionsTable, SignalSession>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $SignalSessionsTable,
+                    SignalSession
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SignalSessionsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SignalSessionsTable,
+      SignalSession,
+      $$SignalSessionsTableFilterComposer,
+      $$SignalSessionsTableOrderingComposer,
+      $$SignalSessionsTableAnnotationComposer,
+      $$SignalSessionsTableCreateCompanionBuilder,
+      $$SignalSessionsTableUpdateCompanionBuilder,
+      (
+        SignalSession,
+        BaseReferences<_$AppDatabase, $SignalSessionsTable, SignalSession>,
+      ),
+      SignalSession,
+      PrefetchHooks Function()
+    >;
+typedef $$SignalPreKeysTableCreateCompanionBuilder =
+    SignalPreKeysCompanion Function({
+      Value<int> preKeyId,
+      required Uint8List record,
+    });
+typedef $$SignalPreKeysTableUpdateCompanionBuilder =
+    SignalPreKeysCompanion Function({
+      Value<int> preKeyId,
+      Value<Uint8List> record,
+    });
+
+class $$SignalPreKeysTableFilterComposer
+    extends Composer<_$AppDatabase, $SignalPreKeysTable> {
+  $$SignalPreKeysTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get preKeyId => $composableBuilder(
+    column: $table.preKeyId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get record => $composableBuilder(
+    column: $table.record,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SignalPreKeysTableOrderingComposer
+    extends Composer<_$AppDatabase, $SignalPreKeysTable> {
+  $$SignalPreKeysTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get preKeyId => $composableBuilder(
+    column: $table.preKeyId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get record => $composableBuilder(
+    column: $table.record,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SignalPreKeysTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SignalPreKeysTable> {
+  $$SignalPreKeysTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get preKeyId =>
+      $composableBuilder(column: $table.preKeyId, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get record =>
+      $composableBuilder(column: $table.record, builder: (column) => column);
+}
+
+class $$SignalPreKeysTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SignalPreKeysTable,
+          SignalPreKey,
+          $$SignalPreKeysTableFilterComposer,
+          $$SignalPreKeysTableOrderingComposer,
+          $$SignalPreKeysTableAnnotationComposer,
+          $$SignalPreKeysTableCreateCompanionBuilder,
+          $$SignalPreKeysTableUpdateCompanionBuilder,
+          (
+            SignalPreKey,
+            BaseReferences<_$AppDatabase, $SignalPreKeysTable, SignalPreKey>,
+          ),
+          SignalPreKey,
+          PrefetchHooks Function()
+        > {
+  $$SignalPreKeysTableTableManager(_$AppDatabase db, $SignalPreKeysTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SignalPreKeysTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SignalPreKeysTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SignalPreKeysTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> preKeyId = const Value.absent(),
+                Value<Uint8List> record = const Value.absent(),
+              }) => SignalPreKeysCompanion(preKeyId: preKeyId, record: record),
+          createCompanionCallback:
+              ({
+                Value<int> preKeyId = const Value.absent(),
+                required Uint8List record,
+              }) => SignalPreKeysCompanion.insert(
+                preKeyId: preKeyId,
+                record: record,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SignalPreKeysTable, SignalPreKey>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $SignalPreKeysTable,
+                    SignalPreKey
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SignalPreKeysTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SignalPreKeysTable,
+      SignalPreKey,
+      $$SignalPreKeysTableFilterComposer,
+      $$SignalPreKeysTableOrderingComposer,
+      $$SignalPreKeysTableAnnotationComposer,
+      $$SignalPreKeysTableCreateCompanionBuilder,
+      $$SignalPreKeysTableUpdateCompanionBuilder,
+      (
+        SignalPreKey,
+        BaseReferences<_$AppDatabase, $SignalPreKeysTable, SignalPreKey>,
+      ),
+      SignalPreKey,
+      PrefetchHooks Function()
+    >;
+typedef $$SignalSignedPreKeysTableCreateCompanionBuilder =
+    SignalSignedPreKeysCompanion Function({
+      Value<int> signedPreKeyId,
+      required Uint8List record,
+    });
+typedef $$SignalSignedPreKeysTableUpdateCompanionBuilder =
+    SignalSignedPreKeysCompanion Function({
+      Value<int> signedPreKeyId,
+      Value<Uint8List> record,
+    });
+
+class $$SignalSignedPreKeysTableFilterComposer
+    extends Composer<_$AppDatabase, $SignalSignedPreKeysTable> {
+  $$SignalSignedPreKeysTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get signedPreKeyId => $composableBuilder(
+    column: $table.signedPreKeyId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get record => $composableBuilder(
+    column: $table.record,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SignalSignedPreKeysTableOrderingComposer
+    extends Composer<_$AppDatabase, $SignalSignedPreKeysTable> {
+  $$SignalSignedPreKeysTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get signedPreKeyId => $composableBuilder(
+    column: $table.signedPreKeyId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get record => $composableBuilder(
+    column: $table.record,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SignalSignedPreKeysTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SignalSignedPreKeysTable> {
+  $$SignalSignedPreKeysTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get signedPreKeyId => $composableBuilder(
+    column: $table.signedPreKeyId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<Uint8List> get record =>
+      $composableBuilder(column: $table.record, builder: (column) => column);
+}
+
+class $$SignalSignedPreKeysTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SignalSignedPreKeysTable,
+          SignalSignedPreKey,
+          $$SignalSignedPreKeysTableFilterComposer,
+          $$SignalSignedPreKeysTableOrderingComposer,
+          $$SignalSignedPreKeysTableAnnotationComposer,
+          $$SignalSignedPreKeysTableCreateCompanionBuilder,
+          $$SignalSignedPreKeysTableUpdateCompanionBuilder,
+          (
+            SignalSignedPreKey,
+            BaseReferences<
+              _$AppDatabase,
+              $SignalSignedPreKeysTable,
+              SignalSignedPreKey
+            >,
+          ),
+          SignalSignedPreKey,
+          PrefetchHooks Function()
+        > {
+  $$SignalSignedPreKeysTableTableManager(
+    _$AppDatabase db,
+    $SignalSignedPreKeysTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SignalSignedPreKeysTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SignalSignedPreKeysTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$SignalSignedPreKeysTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> signedPreKeyId = const Value.absent(),
+                Value<Uint8List> record = const Value.absent(),
+              }) => SignalSignedPreKeysCompanion(
+                signedPreKeyId: signedPreKeyId,
+                record: record,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> signedPreKeyId = const Value.absent(),
+                required Uint8List record,
+              }) => SignalSignedPreKeysCompanion.insert(
+                signedPreKeyId: signedPreKeyId,
+                record: record,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SignalSignedPreKeysTable, SignalSignedPreKey>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $SignalSignedPreKeysTable,
+                    SignalSignedPreKey
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SignalSignedPreKeysTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SignalSignedPreKeysTable,
+      SignalSignedPreKey,
+      $$SignalSignedPreKeysTableFilterComposer,
+      $$SignalSignedPreKeysTableOrderingComposer,
+      $$SignalSignedPreKeysTableAnnotationComposer,
+      $$SignalSignedPreKeysTableCreateCompanionBuilder,
+      $$SignalSignedPreKeysTableUpdateCompanionBuilder,
+      (
+        SignalSignedPreKey,
+        BaseReferences<
+          _$AppDatabase,
+          $SignalSignedPreKeysTable,
+          SignalSignedPreKey
+        >,
+      ),
+      SignalSignedPreKey,
+      PrefetchHooks Function()
+    >;
+typedef $$SignalKyberPreKeysTableCreateCompanionBuilder =
+    SignalKyberPreKeysCompanion Function({
+      Value<int> kyberPreKeyId,
+      required Uint8List record,
+      Value<bool> used,
+    });
+typedef $$SignalKyberPreKeysTableUpdateCompanionBuilder =
+    SignalKyberPreKeysCompanion Function({
+      Value<int> kyberPreKeyId,
+      Value<Uint8List> record,
+      Value<bool> used,
+    });
+
+class $$SignalKyberPreKeysTableFilterComposer
+    extends Composer<_$AppDatabase, $SignalKyberPreKeysTable> {
+  $$SignalKyberPreKeysTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get kyberPreKeyId => $composableBuilder(
+    column: $table.kyberPreKeyId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get record => $composableBuilder(
+    column: $table.record,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get used => $composableBuilder(
+    column: $table.used,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SignalKyberPreKeysTableOrderingComposer
+    extends Composer<_$AppDatabase, $SignalKyberPreKeysTable> {
+  $$SignalKyberPreKeysTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get kyberPreKeyId => $composableBuilder(
+    column: $table.kyberPreKeyId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get record => $composableBuilder(
+    column: $table.record,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get used => $composableBuilder(
+    column: $table.used,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SignalKyberPreKeysTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SignalKyberPreKeysTable> {
+  $$SignalKyberPreKeysTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get kyberPreKeyId => $composableBuilder(
+    column: $table.kyberPreKeyId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<Uint8List> get record =>
+      $composableBuilder(column: $table.record, builder: (column) => column);
+
+  GeneratedColumn<bool> get used =>
+      $composableBuilder(column: $table.used, builder: (column) => column);
+}
+
+class $$SignalKyberPreKeysTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SignalKyberPreKeysTable,
+          SignalKyberPreKey,
+          $$SignalKyberPreKeysTableFilterComposer,
+          $$SignalKyberPreKeysTableOrderingComposer,
+          $$SignalKyberPreKeysTableAnnotationComposer,
+          $$SignalKyberPreKeysTableCreateCompanionBuilder,
+          $$SignalKyberPreKeysTableUpdateCompanionBuilder,
+          (
+            SignalKyberPreKey,
+            BaseReferences<
+              _$AppDatabase,
+              $SignalKyberPreKeysTable,
+              SignalKyberPreKey
+            >,
+          ),
+          SignalKyberPreKey,
+          PrefetchHooks Function()
+        > {
+  $$SignalKyberPreKeysTableTableManager(
+    _$AppDatabase db,
+    $SignalKyberPreKeysTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SignalKyberPreKeysTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SignalKyberPreKeysTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SignalKyberPreKeysTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> kyberPreKeyId = const Value.absent(),
+                Value<Uint8List> record = const Value.absent(),
+                Value<bool> used = const Value.absent(),
+              }) => SignalKyberPreKeysCompanion(
+                kyberPreKeyId: kyberPreKeyId,
+                record: record,
+                used: used,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> kyberPreKeyId = const Value.absent(),
+                required Uint8List record,
+                Value<bool> used = const Value.absent(),
+              }) => SignalKyberPreKeysCompanion.insert(
+                kyberPreKeyId: kyberPreKeyId,
+                record: record,
+                used: used,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SignalKyberPreKeysTable, SignalKyberPreKey>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $SignalKyberPreKeysTable,
+                    SignalKyberPreKey
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SignalKyberPreKeysTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SignalKyberPreKeysTable,
+      SignalKyberPreKey,
+      $$SignalKyberPreKeysTableFilterComposer,
+      $$SignalKyberPreKeysTableOrderingComposer,
+      $$SignalKyberPreKeysTableAnnotationComposer,
+      $$SignalKyberPreKeysTableCreateCompanionBuilder,
+      $$SignalKyberPreKeysTableUpdateCompanionBuilder,
+      (
+        SignalKyberPreKey,
+        BaseReferences<
+          _$AppDatabase,
+          $SignalKyberPreKeysTable,
+          SignalKyberPreKey
+        >,
+      ),
+      SignalKyberPreKey,
+      PrefetchHooks Function()
+    >;
+typedef $$SignalIdentitiesTableCreateCompanionBuilder =
+    SignalIdentitiesCompanion Function({
+      required String address,
+      required Uint8List identityKey,
+      Value<int> rowid,
+    });
+typedef $$SignalIdentitiesTableUpdateCompanionBuilder =
+    SignalIdentitiesCompanion Function({
+      Value<String> address,
+      Value<Uint8List> identityKey,
+      Value<int> rowid,
+    });
+
+class $$SignalIdentitiesTableFilterComposer
+    extends Composer<_$AppDatabase, $SignalIdentitiesTable> {
+  $$SignalIdentitiesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get address => $composableBuilder(
+    column: $table.address,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get identityKey => $composableBuilder(
+    column: $table.identityKey,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SignalIdentitiesTableOrderingComposer
+    extends Composer<_$AppDatabase, $SignalIdentitiesTable> {
+  $$SignalIdentitiesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get address => $composableBuilder(
+    column: $table.address,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get identityKey => $composableBuilder(
+    column: $table.identityKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SignalIdentitiesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SignalIdentitiesTable> {
+  $$SignalIdentitiesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get address =>
+      $composableBuilder(column: $table.address, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get identityKey => $composableBuilder(
+    column: $table.identityKey,
+    builder: (column) => column,
+  );
+}
+
+class $$SignalIdentitiesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SignalIdentitiesTable,
+          SignalIdentity,
+          $$SignalIdentitiesTableFilterComposer,
+          $$SignalIdentitiesTableOrderingComposer,
+          $$SignalIdentitiesTableAnnotationComposer,
+          $$SignalIdentitiesTableCreateCompanionBuilder,
+          $$SignalIdentitiesTableUpdateCompanionBuilder,
+          (
+            SignalIdentity,
+            BaseReferences<
+              _$AppDatabase,
+              $SignalIdentitiesTable,
+              SignalIdentity
+            >,
+          ),
+          SignalIdentity,
+          PrefetchHooks Function()
+        > {
+  $$SignalIdentitiesTableTableManager(
+    _$AppDatabase db,
+    $SignalIdentitiesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SignalIdentitiesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SignalIdentitiesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SignalIdentitiesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> address = const Value.absent(),
+                Value<Uint8List> identityKey = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SignalIdentitiesCompanion(
+                address: address,
+                identityKey: identityKey,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String address,
+                required Uint8List identityKey,
+                Value<int> rowid = const Value.absent(),
+              }) => SignalIdentitiesCompanion.insert(
+                address: address,
+                identityKey: identityKey,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SignalIdentitiesTable, SignalIdentity>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $SignalIdentitiesTable,
+                    SignalIdentity
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SignalIdentitiesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SignalIdentitiesTable,
+      SignalIdentity,
+      $$SignalIdentitiesTableFilterComposer,
+      $$SignalIdentitiesTableOrderingComposer,
+      $$SignalIdentitiesTableAnnotationComposer,
+      $$SignalIdentitiesTableCreateCompanionBuilder,
+      $$SignalIdentitiesTableUpdateCompanionBuilder,
+      (
+        SignalIdentity,
+        BaseReferences<_$AppDatabase, $SignalIdentitiesTable, SignalIdentity>,
+      ),
+      SignalIdentity,
+      PrefetchHooks Function()
+    >;
+typedef $$SignalSenderKeysTableCreateCompanionBuilder =
+    SignalSenderKeysCompanion Function({
+      required String sender,
+      required int deviceId,
+      required String distributionId,
+      required Uint8List record,
+      Value<int> rowid,
+    });
+typedef $$SignalSenderKeysTableUpdateCompanionBuilder =
+    SignalSenderKeysCompanion Function({
+      Value<String> sender,
+      Value<int> deviceId,
+      Value<String> distributionId,
+      Value<Uint8List> record,
+      Value<int> rowid,
+    });
+
+class $$SignalSenderKeysTableFilterComposer
+    extends Composer<_$AppDatabase, $SignalSenderKeysTable> {
+  $$SignalSenderKeysTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get sender => $composableBuilder(
+    column: $table.sender,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deviceId => $composableBuilder(
+    column: $table.deviceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get distributionId => $composableBuilder(
+    column: $table.distributionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get record => $composableBuilder(
+    column: $table.record,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SignalSenderKeysTableOrderingComposer
+    extends Composer<_$AppDatabase, $SignalSenderKeysTable> {
+  $$SignalSenderKeysTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get sender => $composableBuilder(
+    column: $table.sender,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deviceId => $composableBuilder(
+    column: $table.deviceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get distributionId => $composableBuilder(
+    column: $table.distributionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get record => $composableBuilder(
+    column: $table.record,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SignalSenderKeysTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SignalSenderKeysTable> {
+  $$SignalSenderKeysTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get sender =>
+      $composableBuilder(column: $table.sender, builder: (column) => column);
+
+  GeneratedColumn<int> get deviceId =>
+      $composableBuilder(column: $table.deviceId, builder: (column) => column);
+
+  GeneratedColumn<String> get distributionId => $composableBuilder(
+    column: $table.distributionId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<Uint8List> get record =>
+      $composableBuilder(column: $table.record, builder: (column) => column);
+}
+
+class $$SignalSenderKeysTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SignalSenderKeysTable,
+          SignalSenderKey,
+          $$SignalSenderKeysTableFilterComposer,
+          $$SignalSenderKeysTableOrderingComposer,
+          $$SignalSenderKeysTableAnnotationComposer,
+          $$SignalSenderKeysTableCreateCompanionBuilder,
+          $$SignalSenderKeysTableUpdateCompanionBuilder,
+          (
+            SignalSenderKey,
+            BaseReferences<
+              _$AppDatabase,
+              $SignalSenderKeysTable,
+              SignalSenderKey
+            >,
+          ),
+          SignalSenderKey,
+          PrefetchHooks Function()
+        > {
+  $$SignalSenderKeysTableTableManager(
+    _$AppDatabase db,
+    $SignalSenderKeysTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SignalSenderKeysTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SignalSenderKeysTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SignalSenderKeysTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> sender = const Value.absent(),
+                Value<int> deviceId = const Value.absent(),
+                Value<String> distributionId = const Value.absent(),
+                Value<Uint8List> record = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SignalSenderKeysCompanion(
+                sender: sender,
+                deviceId: deviceId,
+                distributionId: distributionId,
+                record: record,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String sender,
+                required int deviceId,
+                required String distributionId,
+                required Uint8List record,
+                Value<int> rowid = const Value.absent(),
+              }) => SignalSenderKeysCompanion.insert(
+                sender: sender,
+                deviceId: deviceId,
+                distributionId: distributionId,
+                record: record,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SignalSenderKeysTable, SignalSenderKey>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $SignalSenderKeysTable,
+                    SignalSenderKey
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SignalSenderKeysTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SignalSenderKeysTable,
+      SignalSenderKey,
+      $$SignalSenderKeysTableFilterComposer,
+      $$SignalSenderKeysTableOrderingComposer,
+      $$SignalSenderKeysTableAnnotationComposer,
+      $$SignalSenderKeysTableCreateCompanionBuilder,
+      $$SignalSenderKeysTableUpdateCompanionBuilder,
+      (
+        SignalSenderKey,
+        BaseReferences<_$AppDatabase, $SignalSenderKeysTable, SignalSenderKey>,
+      ),
+      SignalSenderKey,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -4486,4 +7408,21 @@ class $AppDatabaseManager {
       $$ReactionsTableTableManager(_db, _db.reactions);
   $$ProfilesTableTableManager get profiles =>
       $$ProfilesTableTableManager(_db, _db.profiles);
+  $$SignalLocalIdentityRowsTableTableManager get signalLocalIdentityRows =>
+      $$SignalLocalIdentityRowsTableTableManager(
+        _db,
+        _db.signalLocalIdentityRows,
+      );
+  $$SignalSessionsTableTableManager get signalSessions =>
+      $$SignalSessionsTableTableManager(_db, _db.signalSessions);
+  $$SignalPreKeysTableTableManager get signalPreKeys =>
+      $$SignalPreKeysTableTableManager(_db, _db.signalPreKeys);
+  $$SignalSignedPreKeysTableTableManager get signalSignedPreKeys =>
+      $$SignalSignedPreKeysTableTableManager(_db, _db.signalSignedPreKeys);
+  $$SignalKyberPreKeysTableTableManager get signalKyberPreKeys =>
+      $$SignalKyberPreKeysTableTableManager(_db, _db.signalKyberPreKeys);
+  $$SignalIdentitiesTableTableManager get signalIdentities =>
+      $$SignalIdentitiesTableTableManager(_db, _db.signalIdentities);
+  $$SignalSenderKeysTableTableManager get signalSenderKeys =>
+      $$SignalSenderKeysTableTableManager(_db, _db.signalSenderKeys);
 }

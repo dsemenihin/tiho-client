@@ -5,6 +5,10 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'db_crypto.dart';
+
 part 'database.g.dart';
 
 class Chats extends Table {
@@ -97,7 +101,98 @@ class Profiles extends Table {
   Set<Column> get primaryKey => {clientId};
 }
 
-@DriftDatabase(tables: [Chats, Messages, Outbox, ReadHwm, Reactions, Profiles])
+// ---------- Signal Protocol (E2E) ----------
+// Все поля — сериализованные байты libsignal (serialize()/deserialize()).
+// Rust-объекты между вызовами НЕ хранятся (см. PROJECT_ACTIVE, Шаг 2).
+
+/// Своя identity-пара и registrationId (одна запись, id = 1).
+/// Имя таблицы с суффиксом Rows, чтобы не конфликтовать с типами libsignal
+/// (SignalIdentity, SignalMessage и т.п.) в сгенерированном коде.
+class SignalLocalIdentityRows extends Table {
+  @override
+  String get tableName => 'signal_identity';
+  IntColumn get id => integer()();
+  BlobColumn get identityKeyPair => blob()();
+  IntColumn get registrationId => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Сессии Double Ratchet по адресу `'${name}:${deviceId}'`.
+class SignalSessions extends Table {
+  TextColumn get address => text()();
+  BlobColumn get record => blob()();
+
+  @override
+  Set<Column> get primaryKey => {address};
+}
+
+/// Одноразовые pre-keys.
+class SignalPreKeys extends Table {
+  IntColumn get preKeyId => integer()();
+  BlobColumn get record => blob()();
+
+  @override
+  Set<Column> get primaryKey => {preKeyId};
+}
+
+/// Подписанные pre-keys.
+class SignalSignedPreKeys extends Table {
+  IntColumn get signedPreKeyId => integer()();
+  BlobColumn get record => blob()();
+
+  @override
+  Set<Column> get primaryKey => {signedPreKeyId};
+}
+
+/// Kyber (PQXDH) pre-keys. `used` — защита от повторного использования.
+class SignalKyberPreKeys extends Table {
+  IntColumn get kyberPreKeyId => integer()();
+  BlobColumn get record => blob()();
+  BoolColumn get used => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {kyberPreKeyId};
+}
+
+/// Публичные identity-ключи собеседников (TOFU).
+class SignalIdentities extends Table {
+  TextColumn get address => text()();
+  BlobColumn get identityKey => blob()();
+
+  @override
+  Set<Column> get primaryKey => {address};
+}
+
+/// Sender keys для групп (SenderKeyStore).
+class SignalSenderKeys extends Table {
+  TextColumn get sender => text()();
+  IntColumn get deviceId => integer()();
+  TextColumn get distributionId => text()();
+  BlobColumn get record => blob()();
+
+  @override
+  Set<Column> get primaryKey => {sender, deviceId, distributionId};
+}
+
+@DriftDatabase(
+  tables: [
+    Chats,
+    Messages,
+    Outbox,
+    ReadHwm,
+    Reactions,
+    Profiles,
+    SignalLocalIdentityRows,
+    SignalSessions,
+    SignalPreKeys,
+    SignalSignedPreKeys,
+    SignalKyberPreKeys,
+    SignalIdentities,
+    SignalSenderKeys,
+  ],
+)
 class AppDatabase extends _$AppDatabase {
   AppDatabase(this.clientId) : super(_openConnection(clientId));
 
@@ -107,7 +202,7 @@ class AppDatabase extends _$AppDatabase {
   final String clientId;
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => destructiveFallback;
@@ -553,6 +648,16 @@ LazyDatabase _openConnection(String clientId) {
   return LazyDatabase(() async {
     final dir = await getApplicationDocumentsDirectory();
     final file = File(p.join(dir.path, 'messenger_$clientId.sqlite'));
-    return NativeDatabase.createInBackground(file);
+    // Ключ SQLCipher читается из secure storage (инвариант 4).
+    final key = await loadOrCreateDbKey(const FlutterSecureStorage());
+    return NativeDatabase.createInBackground(
+      file,
+      setup: (db) {
+        applyCipherSetup(db, key);
+        // Инвариант 5: без активного SQLCipher работать нельзя.
+        requireCipherVersion(db);
+        verifyCipherKey(db);
+      },
+    );
   });
 }

@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:libsignal/libsignal.dart';
 
 import '../data/database.dart';
 import '../data/ws_client.dart';
+import '../services/signal_service.dart';
 
 const String kWsUrl = String.fromEnvironment(
   'WS_URL',
@@ -38,4 +40,16 @@ final wsClientProvider = Provider<WsClient>((ref) {
   final client = WsClient(url: kWsUrl);
   ref.onDispose(() => client.dispose());
   return client;
+});
+
+/// Сервис E2E-шифрования (libsignal). null, пока нет БД/логина.
+/// Адрес — (clientId, deviceId=1): мультиустройство не поддерживаем.
+final signalServiceProvider = Provider<SignalService?>((ref) {
+  final db = ref.watch(databaseProvider);
+  final clientId = ref.watch(clientIdProvider);
+  if (db == null || clientId == null) return null;
+  return SignalService(
+    db: db,
+    localAddress: ProtocolAddress(name: clientId, deviceId: 1),
+  );
 });
