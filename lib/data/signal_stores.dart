@@ -389,6 +389,19 @@ class DbSenderKeyStore implements SenderKeyStore {
           ),
         );
   }
+
+  /// Удаляет sender key (при ротации/сбросе ключа группы).
+  Future<void> deleteSenderKey(SenderKeyName senderKeyName) async {
+    await (_db.delete(_db.signalSenderKeys)..where(
+          (t) =>
+              t.sender.equals(senderKeyName.sender.name()) &
+              t.deviceId.equals(senderKeyName.sender.deviceId()) &
+              t.distributionId.equals(
+                canonicalDistributionId(senderKeyName.distributionId),
+              ),
+        ))
+        .go();
+  }
 }
 
 // ---------- Инициализация identity ----------

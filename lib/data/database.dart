@@ -176,6 +176,21 @@ class SignalSenderKeys extends Table {
   Set<Column> get primaryKey => {sender, deviceId, distributionId};
 }
 
+/// Кэш СВОЕГО SKDM (Sender Key Distribution Message) для группы.
+///
+/// `createDistributionMessage` в libsignal НЕ идемпотентен: после шифрования
+/// он возвращает SKDM с уже продвинутым counter, и получатель не сможет
+/// расшифровать более ранние сообщения. Поэтому исходный SKDM (counter=0)
+/// сохраняем при создании ключа и переиспользуем при повторной рассылке
+/// (офлайн-участникам, зашедшим позже и т.п.).
+class SignalSkdmCache extends Table {
+  TextColumn get distributionId => text()();
+  BlobColumn get skdm => blob()();
+
+  @override
+  Set<Column> get primaryKey => {distributionId};
+}
+
 @DriftDatabase(
   tables: [
     Chats,
@@ -191,6 +206,7 @@ class SignalSenderKeys extends Table {
     SignalKyberPreKeys,
     SignalIdentities,
     SignalSenderKeys,
+    SignalSkdmCache,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -202,7 +218,7 @@ class AppDatabase extends _$AppDatabase {
   final String clientId;
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => destructiveFallback;
@@ -642,6 +658,31 @@ class AppDatabase extends _$AppDatabase {
       messages,
     )..where((t) => t.clientMsgId.equals(clientMsgId))).write(comp);
   }
+
+  // ---------- Кэш SKDM (Sender Key Distribution Message) ----------
+
+  /// Возвращает сохранённый SKDM для группы (или null).
+  Future<Uint8List?> getCachedSkdm(String distributionId) async {
+    final row = await (select(signalSkdmCache)
+          ..where((t) => t.distributionId.equals(distributionId)))
+        .getSingleOrNull();
+    return row == null ? null : Uint8List.fromList(row.skdm);
+  }
+
+  /// Сохраняет SKDM для группы (перезаписывает при наличии).
+  Future<void> putCachedSkdm(String distributionId, Uint8List skdm) =>
+      into(signalSkdmCache).insertOnConflictUpdate(
+        SignalSkdmCacheCompanion.insert(
+          distributionId: distributionId,
+          skdm: skdm,
+        ),
+      );
+
+  /// Удаляет кэш SKDM (при сбросе/ротации sender key).
+  Future<void> deleteCachedSkdm(String distributionId) =>
+      (delete(signalSkdmCache)
+            ..where((t) => t.distributionId.equals(distributionId)))
+          .go();
 }
 
 LazyDatabase _openConnection(String clientId) {

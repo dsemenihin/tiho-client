@@ -19,6 +19,8 @@ build/
 Thumbs.db
 
 # Generated
+# Артефакты сборки libsignal для web (wasm/js) — генерируются, не коммитим.
+web/pkg/
 
 # Local config (если появятся)
 .env

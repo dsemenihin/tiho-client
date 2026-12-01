@@ -4638,6 +4638,229 @@ class SignalSenderKeysCompanion extends UpdateCompanion<SignalSenderKey> {
   }
 }
 
+class $SignalSkdmCacheTable extends SignalSkdmCache
+    with TableInfo<$SignalSkdmCacheTable, SignalSkdmCacheData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SignalSkdmCacheTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _distributionIdMeta = const VerificationMeta(
+    'distributionId',
+  );
+  @override
+  late final GeneratedColumn<String> distributionId = GeneratedColumn<String>(
+    'distribution_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _skdmMeta = const VerificationMeta('skdm');
+  @override
+  late final GeneratedColumn<Uint8List> skdm = GeneratedColumn<Uint8List>(
+    'skdm',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [distributionId, skdm];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'signal_skdm_cache';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SignalSkdmCacheData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('distribution_id')) {
+      context.handle(
+        _distributionIdMeta,
+        distributionId.isAcceptableOrUnknown(
+          data['distribution_id']!,
+          _distributionIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_distributionIdMeta);
+    }
+    if (data.containsKey('skdm')) {
+      context.handle(
+        _skdmMeta,
+        skdm.isAcceptableOrUnknown(data['skdm']!, _skdmMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_skdmMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {distributionId};
+  @override
+  SignalSkdmCacheData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SignalSkdmCacheData(
+      distributionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}distribution_id'],
+      )!,
+      skdm: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}skdm'],
+      )!,
+    );
+  }
+
+  @override
+  $SignalSkdmCacheTable createAlias(String alias) {
+    return $SignalSkdmCacheTable(attachedDatabase, alias);
+  }
+}
+
+class SignalSkdmCacheData extends DataClass
+    implements Insertable<SignalSkdmCacheData> {
+  final String distributionId;
+  final Uint8List skdm;
+  const SignalSkdmCacheData({required this.distributionId, required this.skdm});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['distribution_id'] = Variable<String>(distributionId);
+    map['skdm'] = Variable<Uint8List>(skdm);
+    return map;
+  }
+
+  SignalSkdmCacheCompanion toCompanion(bool nullToAbsent) {
+    return SignalSkdmCacheCompanion(
+      distributionId: Value(distributionId),
+      skdm: Value(skdm),
+    );
+  }
+
+  factory SignalSkdmCacheData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SignalSkdmCacheData(
+      distributionId: serializer.fromJson<String>(json['distributionId']),
+      skdm: serializer.fromJson<Uint8List>(json['skdm']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'distributionId': serializer.toJson<String>(distributionId),
+      'skdm': serializer.toJson<Uint8List>(skdm),
+    };
+  }
+
+  SignalSkdmCacheData copyWith({String? distributionId, Uint8List? skdm}) =>
+      SignalSkdmCacheData(
+        distributionId: distributionId ?? this.distributionId,
+        skdm: skdm ?? this.skdm,
+      );
+  SignalSkdmCacheData copyWithCompanion(SignalSkdmCacheCompanion data) {
+    return SignalSkdmCacheData(
+      distributionId: data.distributionId.present
+          ? data.distributionId.value
+          : this.distributionId,
+      skdm: data.skdm.present ? data.skdm.value : this.skdm,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalSkdmCacheData(')
+          ..write('distributionId: $distributionId, ')
+          ..write('skdm: $skdm')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(distributionId, $driftBlobEquality.hash(skdm));
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SignalSkdmCacheData &&
+          other.distributionId == this.distributionId &&
+          $driftBlobEquality.equals(other.skdm, this.skdm));
+}
+
+class SignalSkdmCacheCompanion extends UpdateCompanion<SignalSkdmCacheData> {
+  final Value<String> distributionId;
+  final Value<Uint8List> skdm;
+  final Value<int> rowid;
+  const SignalSkdmCacheCompanion({
+    this.distributionId = const Value.absent(),
+    this.skdm = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SignalSkdmCacheCompanion.insert({
+    required String distributionId,
+    required Uint8List skdm,
+    this.rowid = const Value.absent(),
+  }) : distributionId = Value(distributionId),
+       skdm = Value(skdm);
+  static Insertable<SignalSkdmCacheData> custom({
+    Expression<String>? distributionId,
+    Expression<Uint8List>? skdm,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (distributionId != null) 'distribution_id': distributionId,
+      if (skdm != null) 'skdm': skdm,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SignalSkdmCacheCompanion copyWith({
+    Value<String>? distributionId,
+    Value<Uint8List>? skdm,
+    Value<int>? rowid,
+  }) {
+    return SignalSkdmCacheCompanion(
+      distributionId: distributionId ?? this.distributionId,
+      skdm: skdm ?? this.skdm,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (distributionId.present) {
+      map['distribution_id'] = Variable<String>(distributionId.value);
+    }
+    if (skdm.present) {
+      map['skdm'] = Variable<Uint8List>(skdm.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalSkdmCacheCompanion(')
+          ..write('distributionId: $distributionId, ')
+          ..write('skdm: $skdm, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -4661,6 +4884,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $SignalSenderKeysTable signalSenderKeys = $SignalSenderKeysTable(
     this,
   );
+  late final $SignalSkdmCacheTable signalSkdmCache = $SignalSkdmCacheTable(
+    this,
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -4679,6 +4905,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     signalKyberPreKeys,
     signalIdentities,
     signalSenderKeys,
+    signalSkdmCache,
   ];
 }
 
@@ -7392,6 +7619,172 @@ typedef $$SignalSenderKeysTableProcessedTableManager =
       SignalSenderKey,
       PrefetchHooks Function()
     >;
+typedef $$SignalSkdmCacheTableCreateCompanionBuilder =
+    SignalSkdmCacheCompanion Function({
+      required String distributionId,
+      required Uint8List skdm,
+      Value<int> rowid,
+    });
+typedef $$SignalSkdmCacheTableUpdateCompanionBuilder =
+    SignalSkdmCacheCompanion Function({
+      Value<String> distributionId,
+      Value<Uint8List> skdm,
+      Value<int> rowid,
+    });
+
+class $$SignalSkdmCacheTableFilterComposer
+    extends Composer<_$AppDatabase, $SignalSkdmCacheTable> {
+  $$SignalSkdmCacheTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get distributionId => $composableBuilder(
+    column: $table.distributionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get skdm => $composableBuilder(
+    column: $table.skdm,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SignalSkdmCacheTableOrderingComposer
+    extends Composer<_$AppDatabase, $SignalSkdmCacheTable> {
+  $$SignalSkdmCacheTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get distributionId => $composableBuilder(
+    column: $table.distributionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get skdm => $composableBuilder(
+    column: $table.skdm,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SignalSkdmCacheTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SignalSkdmCacheTable> {
+  $$SignalSkdmCacheTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get distributionId => $composableBuilder(
+    column: $table.distributionId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<Uint8List> get skdm =>
+      $composableBuilder(column: $table.skdm, builder: (column) => column);
+}
+
+class $$SignalSkdmCacheTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SignalSkdmCacheTable,
+          SignalSkdmCacheData,
+          $$SignalSkdmCacheTableFilterComposer,
+          $$SignalSkdmCacheTableOrderingComposer,
+          $$SignalSkdmCacheTableAnnotationComposer,
+          $$SignalSkdmCacheTableCreateCompanionBuilder,
+          $$SignalSkdmCacheTableUpdateCompanionBuilder,
+          (
+            SignalSkdmCacheData,
+            BaseReferences<
+              _$AppDatabase,
+              $SignalSkdmCacheTable,
+              SignalSkdmCacheData
+            >,
+          ),
+          SignalSkdmCacheData,
+          PrefetchHooks Function()
+        > {
+  $$SignalSkdmCacheTableTableManager(
+    _$AppDatabase db,
+    $SignalSkdmCacheTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SignalSkdmCacheTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SignalSkdmCacheTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SignalSkdmCacheTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> distributionId = const Value.absent(),
+                Value<Uint8List> skdm = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SignalSkdmCacheCompanion(
+                distributionId: distributionId,
+                skdm: skdm,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String distributionId,
+                required Uint8List skdm,
+                Value<int> rowid = const Value.absent(),
+              }) => SignalSkdmCacheCompanion.insert(
+                distributionId: distributionId,
+                skdm: skdm,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SignalSkdmCacheTable, SignalSkdmCacheData>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $SignalSkdmCacheTable,
+                    SignalSkdmCacheData
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SignalSkdmCacheTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SignalSkdmCacheTable,
+      SignalSkdmCacheData,
+      $$SignalSkdmCacheTableFilterComposer,
+      $$SignalSkdmCacheTableOrderingComposer,
+      $$SignalSkdmCacheTableAnnotationComposer,
+      $$SignalSkdmCacheTableCreateCompanionBuilder,
+      $$SignalSkdmCacheTableUpdateCompanionBuilder,
+      (
+        SignalSkdmCacheData,
+        BaseReferences<
+          _$AppDatabase,
+          $SignalSkdmCacheTable,
+          SignalSkdmCacheData
+        >,
+      ),
+      SignalSkdmCacheData,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -7425,4 +7818,6 @@ class $AppDatabaseManager {
       $$SignalIdentitiesTableTableManager(_db, _db.signalIdentities);
   $$SignalSenderKeysTableTableManager get signalSenderKeys =>
       $$SignalSenderKeysTableTableManager(_db, _db.signalSenderKeys);
+  $$SignalSkdmCacheTableTableManager get signalSkdmCache =>
+      $$SignalSkdmCacheTableTableManager(_db, _db.signalSkdmCache);
 }

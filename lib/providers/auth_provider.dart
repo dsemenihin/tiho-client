@@ -16,6 +16,7 @@ import '../services/signal_service.dart';
 import 'data_providers.dart';
 import 'outbox_provider.dart';
 import 'presence_provider.dart';
+import 'security_notice_provider.dart';
 
 const String kClientSlot = String.fromEnvironment(
   'CLIENT_ID',
@@ -173,59 +174,69 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
 
   Future<void> _onFrame(Map<String, dynamic> frame) async {
     final type = frame['type'] as String?;
-    switch (type) {
-      case 'auth_ok':
-        await _handleAuthOk(frame);
-        break;
-      case 'auth_err':
-        final reason = frame['reason'] as String? ?? 'unknown';
-        state = AsyncError(
-          Exception('auth failed: $reason'),
-          StackTrace.current,
-        );
-        break;
-      case 'msg':
-        await _handleMsg(frame);
-        break;
-      case 'ack':
-        await _handleAck(frame);
-        break;
-      case 'read':
-        await _handleRead(frame);
-        break;
-      case 'read_result':
-        await _handleReadResult(frame);
-        break;
-      case 'reaction':
-        await _handleReaction(frame);
-        break;
-      case 'msg_result':
-        await _handleMsgResult(frame);
-        break;
-      case 'msg_cancel_result':
-        await _handleMsgCancelResult(frame);
-        break;
-      case 'profile':
-        await _handleProfile(frame);
-        break;
-      case 'profile_update_result':
-        await _handleProfileUpdateResult(frame);
-        break;
-      case 'group':
-        await _handleGroup(frame);
-        break;
-      case 'group_update_result':
-        await _handleGroupUpdateResult(frame);
-        break;
-      case 'key_request':
-        // Собеседник просит переопубликовать наш pre-key bundle (E2E).
-        unawaited(_publishBundle());
-        break;
-      case 'error':
-        _handleError(frame);
-        break;
-      default:
-        break;
+    // listen() не ловит исключения из async-колбэка — оборачиваем сами,
+    // чтобы ошибка одного кадра не терялась молча.
+    try {
+      switch (type) {
+        case 'auth_ok':
+          await _handleAuthOk(frame);
+          break;
+        case 'auth_err':
+          final reason = frame['reason'] as String? ?? 'unknown';
+          state = AsyncError(
+            Exception('auth failed: $reason'),
+            StackTrace.current,
+          );
+          break;
+        case 'msg':
+          await _handleMsg(frame);
+          break;
+        case 'ack':
+          await _handleAck(frame);
+          break;
+        case 'read':
+          await _handleRead(frame);
+          break;
+        case 'read_result':
+          await _handleReadResult(frame);
+          break;
+        case 'reaction':
+          await _handleReaction(frame);
+          break;
+        case 'msg_result':
+          await _handleMsgResult(frame);
+          break;
+        case 'msg_cancel_result':
+          await _handleMsgCancelResult(frame);
+          break;
+        case 'profile':
+          await _handleProfile(frame);
+          break;
+        case 'profile_update_result':
+          await _handleProfileUpdateResult(frame);
+          break;
+        case 'group':
+          await _handleGroup(frame);
+          break;
+        case 'group_update_result':
+          await _handleGroupUpdateResult(frame);
+          break;
+        case 'key_request':
+          // Собеседник просит переопубликовать наш pre-key bundle (E2E).
+          // Дополнительно сбрасываем сессию с ним: запрос означает, что
+          // у собеседника рассинхрон (например, он переустановил
+          // приложение). Сброс гарантирует, что наше следующее сообщение
+          // установит новую сессию через X3DH по свежему bundle.
+          unawaited(_handleKeyRequest(frame));
+          break;
+        case 'error':
+          _handleError(frame);
+          break;
+        default:
+          break;
+      }
+    } catch (e) {
+      debugPrint('frame handling failed type=$type: $e');
     }
   }
 
@@ -233,72 +244,81 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final clientId = frame['client_id'] as String;
 
     ref.read(clientIdProvider.notifier).set(clientId);
-    final db = ref.read(databaseProvider);
-    if (db == null) return;
+    // Берём БД напрямую по clientId: databaseProvider мог закэшировать null
+    // (clientId был null при старте), и ref.read вернул бы устаревшее значение.
+    final db = ref.read(databaseProvider) ?? AppDatabase(clientId);
 
-    final chats = (frame['chats'] as List<dynamic>? ?? []);
-    final presence = ref.read(presenceProvider.notifier);
+    // Любая ошибка при разборе auth_ok не должна оставлять вечный спиннер:
+    // переводим состояние в AsyncError, чтобы UI показал экран логина.
+    try {
+      final chats = (frame['chats'] as List<dynamic>? ?? []);
+      final presence = ref.read(presenceProvider.notifier);
 
-    for (final raw in chats) {
-      final c = raw as Map<String, dynamic>;
-      final chatId = c['chat_id'] as String;
-      final members = (c['members'] as List<dynamic>? ?? [])
-          .map((e) => e as String)
-          .toList();
-      final lastSeq = (c['last_seq'] as int?) ?? 0;
-      // Название и аватарка группы (для 1:1 сервер их не присылает).
-      final title = (c['title'] as String?) ?? '';
-      final avatarVersion = (c['avatar_version'] as String?) ?? '';
-      // Сначала создаём/обновляем чат (участники, last_seq, название),
-      // затем версию аватарки пишем через слой (fallback на последнюю).
-      await db.upsertChat(chatId, members, lastSeq, title: title);
-      await setChatVersion(db, chatId: chatId, version: avatarVersion);
+      for (final raw in chats) {
+        final c = raw as Map<String, dynamic>;
+        final chatId = c['chat_id'] as String;
+        final members = (c['members'] as List<dynamic>? ?? [])
+            .map((e) => e as String)
+            .toList();
+        final lastSeq = (c['last_seq'] as int?) ?? 0;
+        // Название и аватарка группы (для 1:1 сервер их не присылает).
+        final title = (c['title'] as String?) ?? '';
+        final avatarVersion = (c['avatar_version'] as String?) ?? '';
+        // Сначала создаём/обновляем чат (участники, last_seq, название),
+        // затем версию аватарки пишем через слой (fallback на последнюю).
+        await db.upsertChat(chatId, members, lastSeq, title: title);
+        await setChatVersion(db, chatId: chatId, version: avatarVersion);
 
-      final p = c['presence'] as Map<String, dynamic>? ?? {};
-      for (final e in p.entries) {
-        presence.set(e.key, e.value as bool);
+        final p = c['presence'] as Map<String, dynamic>? ?? {};
+        for (final e in p.entries) {
+          presence.set(e.key, e.value as bool);
+        }
       }
+
+      final hwm = (frame['read_hwm'] as List<dynamic>? ?? []);
+      for (final raw in hwm) {
+        final h = raw as Map<String, dynamic>;
+        // Только вверх: серверный снимок может быть устаревшим (Redis пуст
+        // после рестарта) и не должен откатывать локальный прогресс чтения.
+        await db.raiseReadHwm(
+          chatId: h['chat_id'] as String,
+          reader: h['reader'] as String,
+          upTo: h['up_to'] as int,
+          readTs: (h['read_ts'] as int?) ?? 0,
+        );
+      }
+
+      // Профили участников моих чатов (PROTOCOL.md §4.9).
+      final profiles = (frame['profiles'] as List<dynamic>? ?? []);
+      for (final raw in profiles) {
+        final p = raw as Map<String, dynamic>;
+        final pid = p['client_id'] as String;
+        await setProfileVersion(
+          db,
+          clientId: pid,
+          displayName: (p['display_name'] as String?) ?? '',
+          version: (p['avatar_version'] as String?) ?? '',
+        );
+        // last_seen — время последней активности (PROTOCOL.md §3.1).
+        presence.setLastSeen(pid, (p['last_seen'] as int?) ?? 0);
+      }
+
+      state = AsyncData(AuthAuthenticated(clientId: clientId));
+
+      // Автоочистка истории по сроку хранения (настройка «История»).
+      // Делаем в фоне: не задерживаем вход и не ломаем его при ошибке.
+      unawaited(_purgeHistory(db));
+
+      // Публикуем свой pre-key bundle на сервере (E2E). В фоне: собеседник
+      // сможет установить сессию, как только мы онлайн.
+      unawaited(_publishBundle());
+
+      await ref.read(outboxProvider.notifier).resendAll();
+    } catch (e, st) {
+      // Ошибка разбора auth_ok (БД/парсинг) — не оставляем вечный спиннер.
+      debugPrint('auth_ok handling failed: $e');
+      state = AsyncError(e, st);
     }
-
-    final hwm = (frame['read_hwm'] as List<dynamic>? ?? []);
-    for (final raw in hwm) {
-      final h = raw as Map<String, dynamic>;
-      // Только вверх: серверный снимок может быть устаревшим (Redis пуст
-      // после рестарта) и не должен откатывать локальный прогресс чтения.
-      await db.raiseReadHwm(
-        chatId: h['chat_id'] as String,
-        reader: h['reader'] as String,
-        upTo: h['up_to'] as int,
-        readTs: (h['read_ts'] as int?) ?? 0,
-      );
-    }
-
-    // Профили участников моих чатов (PROTOCOL.md §4.9).
-    final profiles = (frame['profiles'] as List<dynamic>? ?? []);
-    for (final raw in profiles) {
-      final p = raw as Map<String, dynamic>;
-      final pid = p['client_id'] as String;
-      await setProfileVersion(
-        db,
-        clientId: pid,
-        displayName: (p['display_name'] as String?) ?? '',
-        version: (p['avatar_version'] as String?) ?? '',
-      );
-      // last_seen — время последней активности (PROTOCOL.md §3.1).
-      presence.setLastSeen(pid, (p['last_seen'] as int?) ?? 0);
-    }
-
-    state = AsyncData(AuthAuthenticated(clientId: clientId));
-
-    // Автоочистка истории по сроку хранения (настройка «История»).
-    // Делаем в фоне: не задерживаем вход и не ломаем его при ошибке.
-    unawaited(_purgeHistory(db));
-
-    // Публикуем свой pre-key bundle на сервере (E2E). В фоне: собеседник
-    // сможет установить сессию, как только мы онлайн.
-    unawaited(_publishBundle());
-
-    await ref.read(outboxProvider.notifier).resendAll();
   }
 
   /// Публикует свой pre-key bundle на сервере (POST /keys).
@@ -312,6 +332,26 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     } catch (e) {
       debugPrint('publishBundle failed: $e');
     }
+  }
+
+  /// Обработка кадра `key_request` от собеседника (E2E).
+  ///
+  /// Собеседник просит переопубликовать наш bundle — и, что важнее,
+  /// сообщает о рассинхроне сессии (например, переустановил приложение).
+  /// Сбрасываем сессию с ним, чтобы наше следующее сообщение установило
+  /// новую сессию через X3DH по свежему bundle, и переопубликовываем свой.
+  Future<void> _handleKeyRequest(Map<String, dynamic> frame) async {
+    final from = frame['from'] as String?;
+    final signal = ref.read(signalServiceProvider);
+    if (from != null && signal != null) {
+      try {
+        await signal.deleteSession(ProtocolAddress(name: from, deviceId: 1));
+        debugPrint('SESSION RESET on key_request from=$from');
+      } catch (e) {
+        debugPrint('deleteSession on key_request failed from=$from: $e');
+      }
+    }
+    await _publishBundle();
   }
 
   /// Чистит локальную историю по сроку хранения. Ошибки не критичны.
@@ -377,21 +417,93 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         // Группа (больше 2 участников) — расшифровываем через Sender Key,
         // 1:1 — обычным Signal-сессионным шифром.
         final isGroup = await _isGroupChat(chatId);
+        // Диагностика: разбираем payload до расшифровки (маркер типа,
+        // размер) и состояние сессии — чтобы понять причину сбоя.
+        final remoteAddr = ProtocolAddress(name: from, deviceId: 1);
+        int? marker;
+        int? payloadLen;
+        try {
+          final raw = base64Decode(rawPayload);
+          payloadLen = raw.length;
+          if (raw.isNotEmpty) marker = raw[0];
+        } catch (_) {}
+        final hasSess = await signal.hasSession(remoteAddr);
+        debugPrint(
+          'DECRYPT start from=$from chat=$chatId isGroup=$isGroup '
+          'hasSession=$hasSess marker=$marker payloadLen=$payloadLen',
+        );
         try {
           final plain = isGroup
               ? await signal.groupDecrypt(
-                  ProtocolAddress(name: from, deviceId: 1),
+                  remoteAddr,
                   chatId,
                   rawPayload,
                 )
               : await signal.decryptFromPayload(
-                  ProtocolAddress(name: from, deviceId: 1),
+                  remoteAddr,
                   rawPayload,
                 );
           payload = utf8.decode(plain);
-        } catch (e) {
-          debugPrint('decrypt failed from=$from: $e');
+          debugPrint('DECRYPT ok from=$from chat=$chatId');
+        } catch (e, st) {
+          debugPrint(
+            'DECRYPT FAILED from=$from chat=$chatId isGroup=$isGroup '
+            'hasSession=$hasSess marker=$marker payloadLen=$payloadLen '
+            'type=${e.runtimeType} err=$e',
+          );
+          debugPrint('DECRYPT stack: $st');
           storedEnc = 'signal_error';
+          // Гибрид-режим TOFU (1:1): собеседник переустановил приложение,
+          // его identity key изменился. Автоматически принимаем новый ключ
+          // (чтобы чат «сам лечился»), сбрасываем сессию и просим его
+          // сбросить сессию с нами (key_request). Пользователю показываем
+          // жёлтый баннер «ключ безопасности изменился» (не блокирующий
+          // диалог). Следующее сообщение установит новую сессию через X3DH.
+          if (!isGroup && e is UntrustedIdentityError) {
+            try {
+              final token = _token;
+              final accepted = token != null &&
+                  await signal.acceptNewIdentity(
+                    token: token,
+                    remoteAddress: remoteAddr,
+                  );
+              if (accepted) {
+                ws.sendKeyRequest(to: from);
+                ref.read(securityNoticeProvider.notifier).mark(chatId);
+                debugPrint(
+                  'IDENTITY ACCEPTED from=$from chat=$chatId '
+                  '(untrustedIdentity)',
+                );
+              } else {
+                debugPrint(
+                  'IDENTITY ACCEPT failed from=$from chat=$chatId '
+                  '(bundle unavailable)',
+                );
+              }
+            } catch (e2) {
+              debugPrint('acceptNewIdentity failed from=$from: $e2');
+            }
+          }
+          // Авто-восстановление после рассинхрона сессии (1:1).
+          // Собеседник переустановил приложение и потерял свои ключи:
+          // его pre-key сообщение ссылается на signed pre-key, которого
+          // у нас нет (invalidKeyIdentifier). Сбрасываем свою сессию с
+          // ним и просим его сбросить сессию с нами (key_request), чтобы
+          // следующее сообщение установило новую сессию через X3DH.
+          if (!isGroup &&
+              e is LibSignalException &&
+              e.code == LibSignalErrorCode.invalidKeyIdentifier) {
+            try {
+              await signal.deleteSession(remoteAddr);
+              ws.sendKeyRequest(to: from);
+              debugPrint(
+                'SESSION RESET requested from=$from chat=$chatId '
+                '(invalidKeyIdentifier)',
+              );
+            } catch (e2) {
+              debugPrint('session reset failed from=$from: $e2');
+            }
+          }
         }
       }
     }
@@ -658,5 +770,6 @@ class AuthTokenNotifier extends Notifier<String?> {
   void set(String? token) => state = token;
 }
 
-final authTokenProvider =
-    NotifierProvider<AuthTokenNotifier, String?>(AuthTokenNotifier.new);
+final authTokenProvider = NotifierProvider<AuthTokenNotifier, String?>(
+  AuthTokenNotifier.new,
+);

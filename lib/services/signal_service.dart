@@ -205,6 +205,18 @@ class SignalService {
   Future<bool> hasSession(ProtocolAddress remoteAddress) =>
       _sessionStore.containsSession(remoteAddress);
 
+  /// Сбрасывает сессию с [remoteAddress] (Double Ratchet).
+  ///
+  /// Нужен для авто-восстановления после рассинхрона: если собеседник
+  /// переустановил приложение и потерял свои ключи, наша старая сессия
+  /// ссылается на несуществующий у него signed pre-key. После сброса
+  /// следующий [encrypt] выполнит X3DH заново по свежему bundle.
+  Future<void> deleteSession(ProtocolAddress remoteAddress) {
+    return _lock.run(remoteAddress, () async {
+      await _sessionStore.deleteSession(remoteAddress);
+    });
+  }
+
   // ---------- TOFU: fingerprint и подтверждение смены ключа ----------
 
   /// Возвращает fingerprint (60 цифр, 12 групп по 5) для пары
@@ -239,6 +251,30 @@ class SignalService {
       // Старый ratchet несовместим с новым ключом — удаляем сессию.
       await _sessionStore.deleteSession(remoteAddress);
     });
+  }
+
+  /// Авто-принятие нового identity key собеседника (Гибрид-режим).
+  ///
+  /// Вызывается при `UntrustedIdentityError`: собеседник переустановил
+  /// приложение, его identity key изменился. Подтягиваем свежий bundle
+  /// с сервера, берём из него новый identity key и сохраняем его через
+  /// [trustIdentity] (это же сбрасывает старую сессию). Следующее
+  /// сообщение установит новую сессию через X3DH.
+  ///
+  /// Возвращает true при успехе. false — если bundle недоступен
+  /// (собеседник офлайн / ещё не опубликовал ключи).
+  Future<bool> acceptNewIdentity({
+    required String token,
+    required ProtocolAddress remoteAddress,
+  }) async {
+    final bundle = await fetchBundle(
+      token: token,
+      userId: remoteAddress.name(),
+    );
+    if (bundle == null) return false;
+    final newKey = PublicKey.deserialize(bytes: bundle.identityKey());
+    await trustIdentity(remoteAddress, newKey);
+    return true;
   }
 
   // ---------- Payload для кадра msg (enc=signal) ----------
@@ -380,7 +416,11 @@ class SignalService {
   Future<PreKeyRecord> _ensurePreKey() async {
     final ids = await _preKeyStore.getAllPreKeyIds();
     if (ids.isNotEmpty) {
-      final existing = await _preKeyStore.loadPreKey(ids.first);
+      // Детерминированно берём последний созданный ключ (максимальный id),
+      // а не произвольный ids.first: иначе опубликованный bundle может
+      // ссылаться на один ключ, а собеседник закэширует другой.
+      final id = ids.reduce((a, b) => a > b ? a : b);
+      final existing = await _preKeyStore.loadPreKey(id);
       if (existing != null) return existing;
     }
     final pair = PrivateKey.generate();
@@ -398,7 +438,11 @@ class SignalService {
   ) async {
     final ids = await _signedPreKeyStore.getAllSignedPreKeyIds();
     if (ids.isNotEmpty) {
-      final existing = await _signedPreKeyStore.loadSignedPreKey(ids.first);
+      // Детерминированно берём последний созданный signed pre-key
+      // (максимальный id). Старые ключи остаются в БД, чтобы расшифровать
+      // сообщения, зашифрованные по ранее опубликованному bundle.
+      final id = ids.reduce((a, b) => a > b ? a : b);
+      final existing = await _signedPreKeyStore.loadSignedPreKey(id);
       if (existing != null) return existing;
     }
     final pair = PrivateKey.generate();
@@ -421,7 +465,9 @@ class SignalService {
   ) async {
     final ids = await _kyberPreKeyStore.getAllKyberPreKeyIds();
     if (ids.isNotEmpty) {
-      final existing = await _kyberPreKeyStore.loadKyberPreKey(ids.first);
+      // Детерминированно берём последний созданный kyber pre-key.
+      final id = ids.reduce((a, b) => a > b ? a : b);
+      final existing = await _kyberPreKeyStore.loadKyberPreKey(id);
       if (existing != null) return existing;
     }
     final pair = KyberKeyPair.generate();
@@ -476,15 +522,42 @@ class SignalService {
     return record != null;
   }
 
-  /// Создаёт (или обновляет) свой sender key для группы и возвращает
-  /// SKDM — его нужно разослать всем остальным участникам.
-  /// [chatId] — id группы (внутри преобразуется в UUID).
+  /// Возвращает SKDM своего sender key для группы [chatId].
+  ///
+  /// ВАЖНО: `createDistributionMessage` в libsignal НЕ идемпотентен — после
+  /// шифрования он возвращает SKDM с уже продвинутым counter, и получатель
+  /// не сможет расшифровать более ранние сообщения (ошибка `old counter`).
+  /// Поэтому исходный SKDM (counter=0) кэшируем при создании ключа и
+  /// переиспользуем при повторной рассылке (офлайн-участникам, поздним
+  /// участникам и т.п.). Кэш инвалидируется в [resetSenderKey].
   Future<Uint8List> createSkdm(String chatId) async {
     await ensureIdentity();
-    return _groupCipher().createDistributionMessage(
+    final distId = _distributionId(chatId);
+
+    // Есть кэш — возвращаем сохранённый SKDM (counter=0), не трогая ключ.
+    final cached = await _db.getCachedSkdm(distId);
+    if (cached != null) return cached;
+
+    // Кэша нет — создаём ключ и запоминаем исходный SKDM.
+    final skdm = await _groupCipher().createDistributionMessage(
       _localAddress,
-      _distributionId(chatId),
+      distId,
     );
+    await _db.putCachedSkdm(distId, skdm);
+    return skdm;
+  }
+
+  /// Сбрасывает свой sender key для группы [chatId] и кэш SKDM.
+  ///
+  /// Нужен при ротации ключа (например, при смене состава группы или
+  /// компрометации): следующий [createSkdm] сгенерирует новый ключ и
+  /// новый SKDM, а старый кэш не будет выслан повторно.
+  Future<void> resetSenderKey(String chatId) async {
+    final distId = _distributionId(chatId);
+    await _senderKeyStore.deleteSenderKey(
+      SenderKeyName(_localAddress, distId),
+    );
+    await _db.deleteCachedSkdm(distId);
   }
 
   /// Обрабатывает входящий SKDM от участника [senderAddress].

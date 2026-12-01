@@ -27,6 +27,7 @@ import '../providers/notifications_provider.dart';
 import '../providers/outbox_provider.dart';
 import '../providers/untrusted_provider.dart';
 import '../providers/presence_provider.dart';
+import '../providers/security_notice_provider.dart';
 import '../providers/profiles_provider.dart';
 import '../providers/reactions_provider.dart';
 import '../services/avatar_service.dart';
@@ -1551,6 +1552,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
       ),
       body: Column(
         children: [
+          // Баннер безопасности (Гибрид-режим TOFU): собеседник переустановил
+          // приложение, его ключ изменился. Мы уже автоматически приняли
+          // новый ключ — просто информируем пользователя (не блокируем).
+          if (ref.watch(securityNoticeProvider)[widget.chatId] ?? false)
+            _securityNoticeBanner(isDark),
           Expanded(
             child: Stack(
               children: [
@@ -2281,6 +2287,49 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  /// Жёлтый баннер «ключ безопасности изменился» (Гибрид-режим TOFU).
+  ///
+  /// Показывается, когда собеседник переустановил приложение и его identity
+  /// key сменился. Мы уже автоматически приняли новый ключ — баннер лишь
+  /// информирует пользователя (не блокирует переписку). Закрывается крестиком.
+  Widget _securityNoticeBanner(bool isDark) {
+    return Material(
+      color: Colors.amber.withValues(alpha: isDark ? 0.18 : 0.25),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 2),
+              child: Icon(Icons.gpp_maybe, size: 22, color: Colors.orange),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Ключ безопасности собеседника изменился. Это нормально, '
+                'если он переустановил приложение. Новый ключ принят '
+                'автоматически.',
+                style: TextStyle(
+                  fontSize: 15,
+                  color: isDark ? _darkMsgText : Colors.black87,
+                ),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.close, size: 20),
+              tooltip: 'Скрыть',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => ref
+                  .read(securityNoticeProvider.notifier)
+                  .dismiss(widget.chatId),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -260,11 +260,19 @@ class OutboxNotifier extends Notifier<void> {
 
   /// Готовит групповое сообщение: шифрует через Sender Key.
   ///
-  /// Перед первым сообщением в группе (нет своего sender key) генерирует
-  /// ключ и рассылает SKDM остальным участникам через их 1:1 сессии.
-  /// Если хотя бы одному участнику не удалось доставить SKDM (нет сессии
-  /// и bundle) — сообщение остаётся в outbox (waitingKeys), чтобы не
-  /// отправить шифротекст, который кто-то не сможет прочитать.
+  /// SKDM (Sender Key Distribution Message) рассылается остальным участникам
+  /// ПЕРЕД каждым сообщением, а не только при создании своего sender key.
+  /// Причина: офлайн-участники или участники, зашедшие позже (или
+  /// переустановившие БД), пропускают одноразовую рассылку и не могут
+  /// расшифровать сообщения. `createDistributionMessage` в libsignal не
+  /// ротирует существующий ключ (creates or updates), поэтому повторная
+  /// рассылка безопасна и идемпотентна для получателей.
+  ///
+  /// SKDM уходит синхронно ДО текста, чтобы сервер присвоил ему меньший seq
+  /// и получатель обработал ключ раньше сообщения. Если хотя бы одному
+  /// участнику не удалось доставить SKDM (нет сессии и bundle) — сообщение
+  /// остаётся в outbox (waitingKeys), чтобы не отправить шифротекст,
+  /// который кто-то не сможет прочитать.
   Future<_Prepared> _prepareGroup(String chatId, String plaintext) async {
     final signal = ref.read(signalServiceProvider);
     if (signal == null) return _Prepared(plaintext, kEncNone);
@@ -272,13 +280,11 @@ class OutboxNotifier extends Notifier<void> {
     // distributionId группы = chat_id (детерминированно у всех участников).
     final distributionId = chatId;
 
-    // Первый зашедший инициализирует свой sender key и рассылает SKDM.
-    if (!await signal.hasOwnSenderKey(distributionId)) {
-      final ok = await _broadcastSkdm(chatId, distributionId);
-      if (!ok) {
-        // Не всем участникам удалось доставить SKDM — ждём ключей.
-        return _Prepared(plaintext, kEncSignal, waitingKeys: true);
-      }
+    // Всегда рассылаем SKDM перед сообщением (см. doc-комментарий выше).
+    final ok = await _broadcastSkdm(chatId, distributionId);
+    if (!ok) {
+      // Не всем участникам удалось доставить SKDM — ждём ключей.
+      return _Prepared(plaintext, kEncSignal, waitingKeys: true);
     }
 
     try {

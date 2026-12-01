@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:libsignal/libsignal.dart';
 
 import 'package:messenger_client/data/database.dart';
+import 'package:messenger_client/data/signal_stores.dart';
 import 'package:messenger_client/services/signal_service.dart';
 
 /// Тесты SignalService (Шаг 3): обмен сообщениями Алиса ↔ Боб
@@ -245,5 +246,145 @@ void main() {
       () => bob.groupDecrypt(aliceAddr, groupId, cipher),
       throwsA(anything),
     );
+  });
+
+  test('группа: повторный createSkdm не ротирует ключ (ratchet цел)', () async {
+    const groupId = 'grp:alice,bob,carol';
+
+    // Алиса создаёт ключ и рассылает SKDM Бобу.
+    final skdm1 = await alice.createSkdm(groupId);
+    await bob.processSkdm(aliceAddr, groupId, skdm1);
+
+    // Первое сообщение — Боб расшифровывает.
+    final c1 = await alice.groupEncrypt(groupId, bytes('m1'));
+    expect(await bob.groupDecrypt(aliceAddr, groupId, c1), bytes('m1'));
+
+    // Повторный createSkdm (как при каждой отправке в фиксе) — ключ НЕ
+    // должен ротироваться: это тот же sender key, ratchet продолжается.
+    final skdm2 = await alice.createSkdm(groupId);
+    await bob.processSkdm(aliceAddr, groupId, skdm2);
+
+    // Второе сообщение после повторного SKDM — Боб всё ещё расшифровывает.
+    final c2 = await alice.groupEncrypt(groupId, bytes('m2'));
+    expect(await bob.groupDecrypt(aliceAddr, groupId, c2), bytes('m2'));
+
+    // И третье — серия продолжается без сбоев.
+    final c3 = await alice.groupEncrypt(groupId, bytes('m3'));
+    expect(await bob.groupDecrypt(aliceAddr, groupId, c3), bytes('m3'));
+  });
+
+  test('группа: createSkdm идемпотентен (кэш SKDM)', () async {
+    const groupId = 'grp:alice,bob,carol';
+
+    // Алиса создаёт ключ, шлёт сообщение (counter сдвигается).
+    final skdm1 = await alice.createSkdm(groupId);
+    await alice.groupEncrypt(groupId, bytes('до Боба'));
+
+    // Повторный createSkdm после шифрования — из кэша, тот же SKDM.
+    final skdm2 = await alice.createSkdm(groupId);
+    expect(skdm1, skdm2);
+  });
+
+  test('группа: поздний участник получает SKDM и читает сообщения', () async {
+    const groupId = 'grp:alice,bob,carol';
+
+    // Алиса создаёт ключ и шлёт сообщение (Боб ещё не в группе).
+    await alice.createSkdm(groupId);
+    final c1 = await alice.groupEncrypt(groupId, bytes('до Боба'));
+
+    // Боб «заходит позже»: получает SKDM (из кэша, counter=0)
+    // и может расшифровать уже отправленное сообщение.
+    final skdm = await alice.createSkdm(groupId);
+    await bob.processSkdm(aliceAddr, groupId, skdm);
+    expect(await bob.groupDecrypt(aliceAddr, groupId, c1), bytes('до Боба'));
+
+    // И последующие сообщения тоже читаются.
+    final c2 = await alice.groupEncrypt(groupId, bytes('после Боба'));
+    expect(await bob.groupDecrypt(aliceAddr, groupId, c2), bytes('после Боба'));
+  });
+
+  test('группа: resetSenderKey инвалидирует кэш SKDM', () async {
+    const groupId = 'grp:alice,bob,carol';
+
+    final skdm1 = await alice.createSkdm(groupId);
+    await alice.groupEncrypt(groupId, bytes('m1'));
+
+    // Сброс ключа: кэш SKDM и sender key удаляются.
+    await alice.resetSenderKey(groupId);
+    expect(await alice.hasOwnSenderKey(groupId), isFalse);
+
+    // Новый createSkdm генерирует НОВЫЙ ключ → другой SKDM.
+    final skdm2 = await alice.createSkdm(groupId);
+    expect(skdm1, isNot(skdm2));
+  });
+
+  // ---------- Детерминизм bundle и сохранение старых ключей ----------
+
+  test('bundle публикуется с тем же signedPreKeyId, что хранится в БД',
+      () async {
+    // Собираем bundle — он создаёт и сохраняет signed pre-key.
+    final bundle = await bob.buildPreKeyBundle();
+    final store = DbSignedPreKeyStore(bobDb);
+
+    // Опубликованный signedPreKeyId должен реально существовать в БД.
+    expect(
+      await store.containsSignedPreKey(bundle.signedPreKeyId()),
+      isTrue,
+      reason: 'bundle ссылается на signed pre-key, которого нет в БД',
+    );
+
+    // И это должен быть максимальный (последний созданный) id — детерминизм.
+    final ids = await store.getAllSignedPreKeyIds();
+    final maxId = ids.reduce((a, b) => a > b ? a : b);
+    expect(bundle.signedPreKeyId(), maxId);
+
+    // Повторная сборка bundle не меняет signedPreKeyId (стабильность).
+    final bundle2 = await bob.buildPreKeyBundle();
+    expect(bundle2.signedPreKeyId(), bundle.signedPreKeyId());
+  });
+
+  test('старый signed pre-key не удаляется при ротации', () async {
+    // Первый bundle — фиксируем исходный signed pre-key.
+    final bundle1 = await bob.buildPreKeyBundle();
+    final oldSignedId = bundle1.signedPreKeyId();
+    final store = DbSignedPreKeyStore(bobDb);
+
+    // Имитируем ротацию: добавляем НОВЫЙ signed pre-key с большим id.
+    final identity = await bob.ensureIdentity();
+    final pair = PrivateKey.generate();
+    final sig = identity.sign(
+      message: pair.getPublicKey().serialize().toList(),
+    );
+    final newId = oldSignedId + 1000;
+    final newRecord = SignedPreKeyRecord(
+      id: newId,
+      timestamp: BigInt.from(DateTime.now().millisecondsSinceEpoch),
+      publicKey: pair.getPublicKey(),
+      privateKey: pair,
+      signature: sig.toList(),
+    );
+    await store.storeSignedPreKey(newId, newRecord);
+
+    // Старый ключ должен остаться в БД (не удалён при ротации).
+    expect(await store.containsSignedPreKey(oldSignedId), isTrue);
+
+    // Новый bundle теперь ссылается на новый (максимальный) id.
+    final bundle2 = await bob.buildPreKeyBundle();
+    expect(bundle2.signedPreKeyId(), newId);
+
+    // Алиса, закэшировавшая СТАРЫЙ bundle, всё ещё может установить сессию:
+    // Боб найдёт старый signed pre-key и расшифрует pre-key сообщение.
+    final first = await alice.encrypt(
+      bobAddr,
+      bytes('по старому bundle'),
+      remoteBundle: bundle1,
+    );
+    expect(first.isPreKey, isTrue);
+    final decrypted = await bob.decrypt(
+      aliceAddr,
+      first.bytes,
+      isPreKey: true,
+    );
+    expect(decrypted, bytes('по старому bundle'));
   });
 }
