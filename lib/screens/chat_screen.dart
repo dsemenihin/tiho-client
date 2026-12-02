@@ -1596,10 +1596,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                             // показываем предупреждение и кнопку запроса ключей.
                             if (m.enc == 'signal_error')
                               _signalErrorBlock(m, isDark, opponentId),
+                            // Групповое сообщение ждёт ключ (enc=pending_key):
+                            // SKDM ещё не пришёл. Показываем «ожидание ключа»,
+                            // расшифруется автоматически при получении SKDM.
+                            if (m.enc == 'pending_key')
+                              _pendingKeyBlock(isDark),
                             if (m.payload.isNotEmpty &&
-                                m.enc != 'signal_error')
+                                m.enc != 'signal_error' &&
+                                m.enc != 'pending_key')
                               _buildMessageText(m.payload, isDark),
-                            if (m.payload.isNotEmpty)
+                            if (m.payload.isNotEmpty &&
+                                m.enc != 'pending_key')
                               _previewBlock(m.payload, isDark),
                             if (msgReactions.isNotEmpty)
                               _reactionsRow(msgReactions, isDark),
@@ -2286,6 +2293,40 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                 style: TextStyle(fontSize: 14, color: color),
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  /// Блок «ожидание ключа» для группового сообщения (enc=pending_key).
+  ///
+  /// SKDM от отправителя ещё не пришёл (например, мы зашли в группу позже).
+  /// Сообщение расшифруется автоматически, как только придёт SKDM
+  /// (см. _retryPendingKey в auth_provider). Показываем нейтральный
+  /// жёлтый индикатор ожидания — это НЕ ошибка.
+  Widget _pendingKeyBlock(bool isDark) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.amber.withValues(alpha: isDark ? 0.15 : 0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.amber.withValues(alpha: 0.5)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.vpn_key_outlined, size: 20, color: Colors.orange),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              'Ожидание ключа… сообщение расшифруется автоматически',
+              style: TextStyle(
+                fontSize: 16,
+                color: isDark ? _darkMsgText : Colors.black87,
+              ),
+            ),
+          ),
         ],
       ),
     );

@@ -34,6 +34,13 @@ class _Prepared {
 }
 
 class OutboxNotifier extends Notifier<void> {
+  /// Чаты, для которых свой sender key уже создан и SKDM разослан.
+  /// Нужно, чтобы не пересоздавать ключ и не спамить SKDM при каждой
+  /// повторной попытке отправки (например, пока офлайн-участник не
+  /// получил ключ). Ключ в памяти: после рестарта приложения разошлём
+  /// SKDM заново — это безопасно (createSkdm идемпотентен для получателей).
+  final Set<String> _skdmSent = <String>{};
+
   @override
   void build() {}
 
@@ -269,10 +276,9 @@ class OutboxNotifier extends Notifier<void> {
   /// рассылка безопасна и идемпотентна для получателей.
   ///
   /// SKDM уходит синхронно ДО текста, чтобы сервер присвоил ему меньший seq
-  /// и получатель обработал ключ раньше сообщения. Если хотя бы одному
-  /// участнику не удалось доставить SKDM (нет сессии и bundle) — сообщение
-  /// остаётся в outbox (waitingKeys), чтобы не отправить шифротекст,
-  /// который кто-то не сможет прочитать.
+  /// и получатель обработал ключ раньше сообщения. Офлайн-участник (нет
+  /// сессии и bundle) НЕ блокирует отправку: он получит сообщение как
+  /// enc='pending_key' и расшифрует его позже, когда дойдёт SKDM.
   Future<_Prepared> _prepareGroup(String chatId, String plaintext) async {
     final signal = ref.read(signalServiceProvider);
     if (signal == null) return _Prepared(plaintext, kEncNone);
@@ -280,12 +286,20 @@ class OutboxNotifier extends Notifier<void> {
     // distributionId группы = chat_id (детерминированно у всех участников).
     final distributionId = chatId;
 
-    // Всегда рассылаем SKDM перед сообщением (см. doc-комментарий выше).
-    final ok = await _broadcastSkdm(chatId, distributionId);
-    if (!ok) {
-      // Не всем участникам удалось доставить SKDM — ждём ключей.
-      return _Prepared(plaintext, kEncSignal, waitingKeys: true);
-    }
+    // ⚠️ ПОРЯДОК КРИТИЧЕН: SKDM ОБЯЗАН уйти ДО шифротекста сообщения.
+    // _broadcastSkdm синхронно (await) отправляет SKDM всем участникам
+    // через ws.sendMsg ДО того, как мы вернём зашифрованный текст в send().
+    // Сервер присваивает seq в порядке поступления кадров, поэтому SKDM
+    // получит меньший seq и получатель обработает ключ раньше сообщения.
+    // НЕ выносить рассылку SKDM в фон (unawaited) и НЕ менять порядок:
+    // иначе получатель увидит сообщение без ключа (enc='pending_key') и
+    // сможет прочитать его только после повторной расшифровки по SKDM.
+    // Рассылаем SKDM тем, кому можем. Офлайн-участник (нет сессии и
+    // bundle) НЕ блокирует отправку: он получит сообщение как
+    // enc='pending_key' и расшифрует его позже, когда дойдёт SKDM
+    // (см. _retryPendingKey на приёмной стороне). Иначе один офлайн-
+    // участник блокировал бы переписку всей группы.
+    await _broadcastSkdm(chatId, distributionId);
 
     try {
       final cipher = await signal.groupEncrypt(
@@ -303,10 +317,17 @@ class OutboxNotifier extends Notifier<void> {
   /// участникам через 1:1 сессии (enc=skdm). Возвращает true, если SKDM
   /// доставлен всем участникам (или их нет). false — кому-то не удалось
   /// (нет сессии и bundle): тогда сообщение ждёт в outbox.
+  ///
+  /// Если sender key для чата уже создан и разослан (в этой сессии
+  /// приложения), повторно SKDM не рассылаем — иначе при каждой попытке
+  /// отправки (пока офлайн-участник не получил ключ) уходил бы новый SKDM.
   Future<bool> _broadcastSkdm(String chatId, String distributionId) async {
     final signal = ref.read(signalServiceProvider);
     final db = ref.read(databaseProvider);
     if (signal == null || db == null) return false;
+
+    // Ключ уже создан и разослан в этой сессии — не спамим SKDM повторно.
+    if (_skdmSent.contains(chatId)) return true;
 
     final chat = await db.getChat(chatId);
     if (chat == null) return false;
@@ -319,6 +340,10 @@ class OutboxNotifier extends Notifier<void> {
     // Генерируем свой sender key и получаем SKDM для рассылки.
     final skdm = await signal.createSkdm(distributionId);
     final skdmB64 = base64Encode(skdm);
+    // Помечаем чат как «ключ создан»: даже если не всем удалось доставить
+    // SKDM, повторно создавать ключ и рассылать его не нужно — офлайн-
+    // участник получит сообщение как pending_key и расшифрует позже.
+    _skdmSent.add(chatId);
 
     final ws = ref.read(wsClientProvider);
     final token = _token();

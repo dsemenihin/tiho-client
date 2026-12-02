@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:libsignal/libsignal.dart';
@@ -24,6 +25,13 @@ const String kClientSlot = String.fromEnvironment(
 );
 
 String get _tokenKey => 'token_$kClientSlot';
+
+/// Диагностический лог только в debug-сборке (в release вызовы удаляются).
+/// В логи попадают ТОЛЬКО метаданные (chatId, seq, enc, ok=N/N и т.п.),
+/// без расшифрованного текста сообщений и без ключей.
+void _log(String message) {
+  if (kDebugMode) debugPrint(message);
+}
 
 sealed class AuthState {
   const AuthState();
@@ -236,7 +244,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
           break;
       }
     } catch (e) {
-      debugPrint('frame handling failed type=$type: $e');
+      _log('frame handling failed type=$type: ${e.runtimeType}');
     }
   }
 
@@ -316,7 +324,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       await ref.read(outboxProvider.notifier).resendAll();
     } catch (e, st) {
       // Ошибка разбора auth_ok (БД/парсинг) — не оставляем вечный спиннер.
-      debugPrint('auth_ok handling failed: $e');
+      _log('auth_ok handling failed: ${e.runtimeType}');
       state = AsyncError(e, st);
     }
   }
@@ -330,7 +338,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     try {
       await signal.publishBundle(token: token);
     } catch (e) {
-      debugPrint('publishBundle failed: $e');
+      _log('publishBundle failed: ${e.runtimeType}');
     }
   }
 
@@ -346,9 +354,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     if (from != null && signal != null) {
       try {
         await signal.deleteSession(ProtocolAddress(name: from, deviceId: 1));
-        debugPrint('SESSION RESET on key_request from=$from');
+        _log('SESSION RESET on key_request from=$from');
       } catch (e) {
-        debugPrint('deleteSession on key_request failed from=$from: $e');
+        _log('deleteSession on key_request failed from=$from: ${e.runtimeType}');
       }
     }
     await _publishBundle();
@@ -360,17 +368,23 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       final prefs = await SharedPreferences.getInstance();
       await HistoryService(db, prefs).purgeByRetention();
     } catch (e) {
-      debugPrint('history purge failed: $e');
+      _log('history purge failed: ${e.runtimeType}');
     }
   }
 
   Future<void> _handleMsg(Map<String, dynamic> frame) async {
-    debugPrint(
-      'MSG chat=${frame['chat_id']} seq=${frame['seq']} media=${frame['media']}',
+    _log(
+      'MSG chat=${frame['chat_id']} seq=${frame['seq']} '
+      'enc=${frame['enc']} from=${frame['from']} media=${frame['media']}',
     );
     final db = ref.read(databaseProvider);
     if (db == null) return;
     final ws = ref.read(wsClientProvider);
+    // SignalService создаём напрямую из db+clientId, а не через
+    // signalServiceProvider: после auth_ok провайдер может ещё не
+    // пересоздаться (гонка ref.watch), и сообщения, пришедшие сразу
+    // после входа, остались бы нерасшифрованными (signal == null).
+    final signal = _signalFor(db);
 
     final chatId = frame['chat_id'] as String;
     final seq = frame['seq'] as int;
@@ -384,7 +398,6 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     // расшифровываем 1:1, сохраняем sender key отправителя и НЕ пишем
     // в историю (это не сообщение пользователя).
     if (enc == kEncSkdm) {
-      final signal = ref.read(signalServiceProvider);
       if (signal != null) {
         try {
           final plain = await signal.decryptFromPayload(
@@ -397,8 +410,14 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
             chatId,
             skdm,
           );
+          // Ключ отправителя сохранён — повторно расшифровываем ранее
+          // нерасшифрованные сообщения этого отправителя (enc='pending_key').
+          // Это закрывает сценарий «позднего участника»: сообщения пришли
+          // раньше SKDM и ждали ключ. Делаем в фоне, чтобы не задерживать
+          // обработку кадра.
+          unawaited(_retryPendingKey(chatId, from));
         } catch (e) {
-          debugPrint('processSkdm failed from=$from: $e');
+          _log('processSkdm failed from=$from: ${e.runtimeType}');
         }
       }
       // Подтверждаем доставку, чтобы сервер не держал кадр в буфере.
@@ -412,7 +431,6 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     var payload = rawPayload;
     var storedEnc = enc;
     if (enc == kEncSignal) {
-      final signal = ref.read(signalServiceProvider);
       if (signal != null) {
         // Группа (больше 2 участников) — расшифровываем через Sender Key,
         // 1:1 — обычным Signal-сессионным шифром.
@@ -428,7 +446,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
           if (raw.isNotEmpty) marker = raw[0];
         } catch (_) {}
         final hasSess = await signal.hasSession(remoteAddr);
-        debugPrint(
+        _log(
           'DECRYPT start from=$from chat=$chatId isGroup=$isGroup '
           'hasSession=$hasSess marker=$marker payloadLen=$payloadLen',
         );
@@ -444,15 +462,30 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
                   rawPayload,
                 );
           payload = utf8.decode(plain);
-          debugPrint('DECRYPT ok from=$from chat=$chatId');
-        } catch (e, st) {
-          debugPrint(
+          _log('DECRYPT ok from=$from chat=$chatId');
+        } catch (e) {
+          // В лог — только тип ошибки и метаданные, без текста/ключей.
+          _log(
             'DECRYPT FAILED from=$from chat=$chatId isGroup=$isGroup '
             'hasSession=$hasSess marker=$marker payloadLen=$payloadLen '
-            'type=${e.runtimeType} err=$e',
+            'type=${e.runtimeType}',
           );
-          debugPrint('DECRYPT stack: $st');
-          storedEnc = 'signal_error';
+          // Группа: если ключа отправителя ещё нет (SKDM не пришёл или
+          // пришёл позже), это НЕ ошибка — сообщение ждёт ключ. Помечаем
+          // enc='pending_key' и расшифруем повторно, когда придёт SKDM
+          // (см. _retryPendingKey). Иначе сообщение потерялось бы навсегда.
+          final noSenderKey = e is LibSignalException &&
+              (e.code == LibSignalErrorCode.sessionNotFound ||
+                  e.code == LibSignalErrorCode.invalidSenderKeySession);
+          if (isGroup && noSenderKey) {
+            storedEnc = 'pending_key';
+            _log(
+              'DECRYPT pending_key from=$from chat=$chatId '
+              '(нет sender key, ждём SKDM)',
+            );
+          } else {
+            storedEnc = 'signal_error';
+          }
           // Гибрид-режим TOFU (1:1): собеседник переустановил приложение,
           // его identity key изменился. Автоматически принимаем новый ключ
           // (чтобы чат «сам лечился»), сбрасываем сессию и просим его
@@ -470,18 +503,18 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
               if (accepted) {
                 ws.sendKeyRequest(to: from);
                 ref.read(securityNoticeProvider.notifier).mark(chatId);
-                debugPrint(
+                _log(
                   'IDENTITY ACCEPTED from=$from chat=$chatId '
                   '(untrustedIdentity)',
                 );
               } else {
-                debugPrint(
+                _log(
                   'IDENTITY ACCEPT failed from=$from chat=$chatId '
                   '(bundle unavailable)',
                 );
               }
             } catch (e2) {
-              debugPrint('acceptNewIdentity failed from=$from: $e2');
+              _log('acceptNewIdentity failed from=$from: ${e2.runtimeType}');
             }
           }
           // Авто-восстановление после рассинхрона сессии (1:1).
@@ -496,12 +529,12 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
             try {
               await signal.deleteSession(remoteAddr);
               ws.sendKeyRequest(to: from);
-              debugPrint(
+              _log(
                 'SESSION RESET requested from=$from chat=$chatId '
                 '(invalidKeyIdentifier)',
               );
             } catch (e2) {
-              debugPrint('session reset failed from=$from: $e2');
+              _log('session reset failed from=$from: ${e2.runtimeType}');
             }
           }
         }
@@ -515,7 +548,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         ? jsonEncode(forwardedFrom)
         : null;
     final media = frame['media'];
-    debugPrint('MSG media=${media != null}');
+    _log('MSG media=${media != null}');
     final mediaJson = media != null ? jsonEncode(media) : null;
 
     final inserted = await db.insertMessageIfAbsent(
@@ -541,6 +574,21 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     }
   }
 
+  /// Создаёт SignalService напрямую из БД и текущего clientId.
+  ///
+  /// Не используем signalServiceProvider: он зависит от databaseProvider
+  /// через ref.watch и после auth_ok может ещё не пересоздаться (гонка),
+  /// из-за чего сообщения, пришедшие сразу после входа, остались бы
+  /// нерасшифрованными. Возвращает null, если clientId ещё неизвестен.
+  SignalService? _signalFor(AppDatabase db) {
+    final clientId = ref.read(clientIdProvider);
+    if (clientId == null) return null;
+    return SignalService(
+      db: db,
+      localAddress: ProtocolAddress(name: clientId, deviceId: 1),
+    );
+  }
+
   /// true, если чат — группа (больше 2 участников). Для групп enc=signal
   /// означает Sender Key шифротекст, для 1:1 — обычный Signal.
   Future<bool> _isGroupChat(String chatId) async {
@@ -553,6 +601,41 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         .where((p) => p.isNotEmpty)
         .toList();
     return members.length > 2;
+  }
+
+  /// Повторно расшифровывает сообщения чата, ожидавшие ключ (enc='pending_key').
+  ///
+  /// Вызывается после обработки SKDM от [from]: sender key отправителя
+  /// теперь сохранён, и ранее нерасшифрованные его сообщения можно
+  /// прочитать. Успешно расшифрованные обновляем в БД (payload + enc='signal'),
+  /// что автоматически перерисует UI (watchMessages). Неудачные оставляем
+  /// как pending_key — попробуем при следующем SKDM.
+  Future<void> _retryPendingKey(String chatId, String from) async {
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    final signal = _signalFor(db);
+    if (signal == null) return;
+
+    final pending = await db.pendingKeyMessages(chatId, from: from);
+    if (pending.isEmpty) return;
+    _log(
+      'RETRY pending_key chat=$chatId from=$from count=${pending.length}',
+    );
+
+    final remoteAddr = ProtocolAddress(name: from, deviceId: 1);
+    var ok = 0;
+    for (final m in pending) {
+      try {
+        final plain = await signal.groupDecrypt(remoteAddr, chatId, m.payload);
+        await db.updateMessageDecrypted(chatId, m.seq, utf8.decode(plain));
+        ok++;
+        _log('RETRY ok chat=$chatId seq=${m.seq}');
+      } catch (e) {
+        // Всё ещё не расшифровывается — оставляем pending_key.
+        _log('RETRY failed chat=$chatId seq=${m.seq}: ${e.runtimeType}');
+      }
+    }
+    _log('RETRY done chat=$chatId from=$from ok=$ok/${pending.length}');
   }
 
   Future<void> _handleAck(Map<String, dynamic> frame) async {
@@ -598,7 +681,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final status = (frame['status'] as String?) ?? 'degraded';
 
     if (status == 'degraded') {
-      debugPrint('read_result degraded chat=$chatId up_to=$upTo');
+      _log('read_result degraded chat=$chatId up_to=$upTo');
       return;
     }
 
@@ -743,7 +826,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final code = (frame['code'] as String?) ?? 'unknown';
     final ref_ = frame['ref'] as Map<String, dynamic>?;
     final retryAfterMs = (frame['retry_after_ms'] as int?) ?? 0;
-    debugPrint('error code=$code ref=$ref_ retry_after_ms=$retryAfterMs');
+    _log('error code=$code ref=$ref_ retry_after_ms=$retryAfterMs');
 
     if (code == 'rate_limited') {
       // Небольшой запас сверху, чтобы не попасть в тот же бакет.

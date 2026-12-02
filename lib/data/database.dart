@@ -340,6 +340,40 @@ class AppDatabase extends _$AppDatabase {
         .write(MessagesCompanion(status: Value(status)));
   }
 
+  /// Входящие сообщения чата, ожидающие ключ (enc='pending_key').
+  ///
+  /// Используется при получении SKDM: после сохранения sender key мы
+  /// повторно пытаемся расшифровать ранее нерасшифрованные сообщения
+  /// этого отправителя. [from] — фильтр по отправителю (null — все).
+  Future<List<Message>> pendingKeyMessages(String chatId, {String? from}) {
+    final q = select(messages)
+      ..where((t) => t.chatId.equals(chatId) & t.enc.equals('pending_key'));
+    if (from != null) {
+      q.where((t) => t.from.equals(from));
+    }
+    q.orderBy([(t) => OrderingTerm.asc(t.seq)]);
+    return q.get();
+  }
+
+  /// Заменяет payload сообщения на расшифрованный открытый текст и
+  /// помечает его как успешно расшифрованное (enc='signal').
+  ///
+  /// Нужно для повторной расшифровки «поздних» групповых сообщений после
+  /// получения SKDM: сообщение уже лежит в БД с сырым payload и
+  /// enc='pending_key', теперь мы его расшифровали.
+  Future<void> updateMessageDecrypted(
+    String chatId,
+    int seq,
+    String payload,
+  ) {
+    return (update(messages)
+          ..where((t) => t.chatId.equals(chatId) & t.seq.equals(seq)))
+        .write(MessagesCompanion(
+          payload: Value(payload),
+          enc: const Value('signal'),
+        ));
+  }
+
   Future<void> updateMessageStatusByClientMsgId(
     String clientMsgId,
     String status,
