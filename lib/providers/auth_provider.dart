@@ -15,6 +15,7 @@ import '../data/ws_client.dart';
 import '../services/history_service.dart';
 import '../services/signal_service.dart';
 import 'data_providers.dart';
+import 'notifications_provider.dart';
 import 'outbox_provider.dart';
 import 'presence_provider.dart';
 import 'security_notice_provider.dart';
@@ -571,6 +572,25 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     ws.sendAck(chatId: chatId, seq: seq);
     if (inserted) {
       await db.updateChatLastSeq(chatId, seq);
+      // In-app баннер: показываем ТОЛЬКО для нового сообщения и только с
+      // расшифрованным текстом (единственная точка расшифровки — здесь).
+      // pending_key → «Ожидание ключа…», signal_error → не уведомляем
+      // (нечего показать), иначе — текст/тип медиа.
+      if (storedEnc == 'pending_key') {
+        ref
+            .read(notificationProvider.notifier)
+            .onDecryptedMessage(chatId: chatId, from: from, pendingKey: true);
+      } else if (storedEnc != 'signal_error') {
+        final mediaMime = media is Map ? (media['mime'] as String?) : null;
+        ref
+            .read(notificationProvider.notifier)
+            .onDecryptedMessage(
+              chatId: chatId,
+              from: from,
+              text: payload,
+              mediaMime: mediaMime,
+            );
+      }
     }
   }
 
@@ -627,9 +647,14 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     for (final m in pending) {
       try {
         final plain = await signal.groupDecrypt(remoteAddr, chatId, m.payload);
-        await db.updateMessageDecrypted(chatId, m.seq, utf8.decode(plain));
+        final text = utf8.decode(plain);
+        await db.updateMessageDecrypted(chatId, m.seq, text);
         ok++;
         _log('RETRY ok chat=$chatId seq=${m.seq}');
+        // Сообщение «ожило» — показываем баннер с расшифрованным текстом.
+        ref
+            .read(notificationProvider.notifier)
+            .onDecryptedMessage(chatId: chatId, from: from, text: text);
       } catch (e) {
         // Всё ещё не расшифровывается — оставляем pending_key.
         _log('RETRY failed chat=$chatId seq=${m.seq}: ${e.runtimeType}');

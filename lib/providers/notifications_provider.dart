@@ -89,7 +89,12 @@ class BannerData {
   final String? groupName;
 }
 
-/// Слушает WS-кадры `msg` и решает, показывать ли баннер.
+/// Показывает in-app баннер о новом сообщении в другом чате.
+///
+/// ⚠️ ВАЖНО: этот провайдер НЕ слушает сырые WS-кадры. Раньше он парсил
+/// `frame['payload']`, но там лежит ШИФРОТЕКСТ (base64) — баннер показывал
+/// мусор. Теперь текст приходит уже расшифрованным из `auth_provider`
+/// (единственная точка расшифровки) через [onDecryptedMessage].
 ///
 /// Правила (согласованы с пользователем):
 /// - баннер только внутри чата (в списке чатов и настройках — не показываем
@@ -98,7 +103,6 @@ class BannerData {
 /// - баннер висит 3 секунды, таймер при новых сообщениях НЕ перезапускается;
 /// - `read` на сервер не отправляем — баннер чисто визуальный.
 class NotificationNotifier extends Notifier<BannerData?> {
-  StreamSubscription<Map<String, dynamic>>? _sub;
   Timer? _hideTimer;
 
   /// Длительность показа баннера.
@@ -106,39 +110,48 @@ class NotificationNotifier extends Notifier<BannerData?> {
 
   @override
   BannerData? build() {
-    final ws = ref.watch(wsClientProvider);
-    _sub = ws.frames.listen(_onFrame);
     // Провайдер ленивый: пока его никто не слушает, он не создаётся.
     // Держим его живым, чтобы баннеры работали и без подписчиков в UI.
     ref.keepAlive();
     ref.onDispose(() {
-      _sub?.cancel();
       _hideTimer?.cancel();
     });
     return null;
   }
 
-  void _onFrame(Map<String, dynamic> frame) {
-    if (frame['type'] != 'msg') return;
+  /// Вызывается из `auth_provider` ПОСЛЕ успешной расшифровки и записи
+  /// сообщения в БД. [text] — уже открытый текст (обрезанный здесь),
+  /// [mediaMime] — mime медиа (если сообщение с вложением), иначе null.
+  ///
+  /// Для сообщений, ожидающих ключ (`pending_key`), передаётся
+  /// [pendingKey] = true — показываем «Ожидание ключа…», чтобы пользователь
+  /// знал, что ему пришло сообщение, даже если ключ ещё в пути.
+  void onDecryptedMessage({
+    required String chatId,
+    required String from,
+    String? text,
+    String? mediaMime,
+    bool pendingKey = false,
+  }) {
     if (!ref.read(notificationsEnabledProvider)) return;
 
     // Баннер показываем только когда открыт какой-то чат.
     final activeChatId = ref.read(activeChatIdProvider);
     if (activeChatId == null) return;
 
-    final chatId = frame['chat_id'] as String?;
-    if (chatId == null) return;
-
     // Сообщение из открытого чата — пользователь и так его видит.
     if (chatId == activeChatId) return;
 
-    final from = (frame['from'] as String?) ?? '?';
     // Свои сообщения не уведомляем.
     final me = ref.read(clientIdProvider);
     if (me != null && from == me) return;
 
-    final text = _describe(frame);
-    if (text == null) return;
+    final bannerText = _describe(
+      text: text,
+      mediaMime: mediaMime,
+      pendingKey: pendingKey,
+    );
+    if (bannerText == null) return;
 
     // Группа определяется по префиксу chat_id (`grp:team`) — не зависим
     // от того, есть ли чат в локальной БД. Для группы в заголовке баннера
@@ -156,7 +169,7 @@ class NotificationNotifier extends Notifier<BannerData?> {
       chatId: chatId,
       from: from,
       fromName: fromName,
-      text: text,
+      text: bannerText,
       groupName: isGroup ? _groupNameOf(chatId) : null,
     );
 
@@ -174,7 +187,7 @@ class NotificationNotifier extends Notifier<BannerData?> {
             chatId: chatId,
             from: from,
             fromName: fromName,
-            text: text,
+            text: bannerText,
             membersJson: c.membersJson,
             // Заданное участниками имя группы; фоллбек — из chat_id.
             groupName: isGroup
@@ -193,18 +206,21 @@ class NotificationNotifier extends Notifier<BannerData?> {
     });
   }
 
-  /// Текст для баннера: для медиа — тип, иначе обрезанный payload.
-  String? _describe(Map<String, dynamic> frame) {
-    final media = frame['media'];
-    if (media is Map) {
-      final mime = (media['mime'] as String?) ?? '';
-      if (mime.startsWith('image/')) return '📷 Фото';
-      if (mime.startsWith('video/')) return '🎬 Видео';
+  /// Текст для баннера: для медиа — тип, для pending_key — «Ожидание ключа…»,
+  /// иначе обрезанный открытый текст.
+  String? _describe({
+    String? text,
+    String? mediaMime,
+    bool pendingKey = false,
+  }) {
+    if (pendingKey) return 'Ожидание ключа…';
+    if (mediaMime != null) {
+      if (mediaMime.startsWith('image/')) return '📷 Фото';
+      if (mediaMime.startsWith('video/')) return '🎬 Видео';
       return '📎 Файл';
     }
-    final payload = (frame['payload'] as String?) ?? '';
-    final text = _shorten(payload);
-    return text.isEmpty ? null : text;
+    final t = _shorten(text ?? '');
+    return t.isEmpty ? null : t;
   }
 
   /// Название группы из chat_id: `grp:team` → «team».
