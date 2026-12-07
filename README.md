@@ -1,12 +1,14 @@
-# Messenger MVP client (Flutter)
+# Клиент «Тихого мессенджера» (Flutter)
 
-Клиент для кастомного мессенджера (1-1). Работает с сервером из `../server`
-(см. `PROTOCOL.md`, `ARCHITECTURE.md` там). История — в локальной SQLite (Drift),
+Клиент мессенджера для 1:1-чатов и групп. Работает с сервером из `../server`
+(см. `PROTOCOL.md`, `ARCHITECTURE.md` там). Переписка шифруется E2E
+(libsignal: PQXDH/X3DH + Double Ratchet для 1:1, Sender Keys для групп;
+медиа — AES-256-GCM). История — в локальной БД SQLite + SQLCipher (Drift),
 WebSocket — транспорт, offline-first: UI читает из БД, WS пишет в БД.
 
 ## Требования
 
-- Flutter 3.47+ (Dart 3.9+)
+- Flutter 3.47+ (Dart 3.10+; в `pubspec.yaml` — `sdk: ^3.10.0`)
 - Linux: `libsecret-devel`, `gtk3-devel` (для `flutter_secure_storage`, `window_manager`)
 - Android: Android SDK + эмулятор/устройство (для `flutter run -d android`)
 
@@ -36,8 +38,10 @@ WebSocket — транспорт, offline-first: UI читает из БД, WS �
 и суффикс файла БД (`messenger_alice.sqlite`/`messenger_bob.sqlite`). Без него —
 `default` (один клиент).
 
-Первый запуск: экран логина, введите токен из `../server/users.json`
-(`alice-secret-change-me` / `bob-secret-change-me`). Дальше — автологин.
+Первый запуск: экран логина, введите токен из `../server/users.json` (файл
+создаётся из `users.example.json`; примеры: `alice-secret-change-me`,
+`bob-secret-change-me`, `carol-secret-change-me`,
+`deepseek-secret-change-me` для бота `DeepSeek`). Дальше — автологин.
 
 ## Запуск (Android)
 
@@ -45,13 +49,15 @@ WebSocket — транспорт, offline-first: UI читает из БД, WS �
 
     flutter run -d android \
       --dart-define=CLIENT_ID=alice \
-      --dart-define=WS_URL=ws://10.0.2.2:8080/ws
+      --dart-define=WS_URL=ws://10.0.2.2:8080/ws \
+      --dart-define=HTTP_URL=http://10.0.2.2:8080
 
 Реальное устройство (та же Wi-Fi сеть):
 
     flutter run -d <device> \
       --dart-define=CLIENT_ID=alice \
-      --dart-define=WS_URL=ws://<IP-хоста>:8080/ws
+      --dart-define=WS_URL=ws://<IP-хоста>:8080/ws \
+      --dart-define=HTTP_URL=http://<IP-хоста>:8080
 
 Сервер слушает `:8080` (все интерфейсы), так что доступен по IP.
 
@@ -59,12 +65,17 @@ WebSocket — транспорт, offline-first: UI читает из БД, WS �
 
 - `CLIENT_ID` — слот клиента (secure storage + имя БД). По умолчанию `default`.
 - `WS_URL` — WebSocket URL. По умолчанию `ws://127.0.0.1:8080/ws`.
+- `HTTP_URL` — HTTP-база для медиа, аватарок и pre-key bundle'ов (`/media`,
+  `/avatar`, `/keys`). По умолчанию `http://127.0.0.1:8080`. Для Android-эмулятора
+  и реальных устройств обязателен (иначе медиа/аватарки/ключи не загрузятся).
 
 ## Тесты
 
     flutter test
 
-Сейчас — smoke-тест логина (`test/widget_test.dart`); расширяется по мере роста.
+Сейчас — 12 файлов / 74 теста: libsignal (PQXDH, Double Ratchet, Sender Keys,
+TOFU), SQLCipher-БД (`db_crypto`), `read_hwm`, история, медиа (AES-256-GCM),
+уведомления, жёсткий сброс ключей по `key_request` и smoke-тест логина.
 
 ## Структура
 
@@ -72,30 +83,49 @@ WebSocket — транспорт, offline-first: UI читает из БД, WS �
     ├── main.dart                  — ProviderScope, MaterialApp, window_manager
     ├── window_state.dart          — сохранение размера окна
     ├── data/
-    │   ├── database.dart          — Drift-схема (Chats, Messages, Outbox, ReadHwm)
+    │   ├── database.dart          — Drift-схема (Chats, Messages, Outbox, ReadHwm, E2E)
     │   ├── database.g.dart        — сгенерировано build_runner
+    │   ├── db_crypto.dart         — SQLCipher: ключ БД в secure storage
+    │   ├── signal_stores.dart     — Drift-хранилища libsignal (identity, сессии, sender keys)
+    │   ├── address_lock.dart      — сериализация операций с одним ProtocolAddress
+    │   ├── avatar_versions.dart   — кэш версий аватарок
     │   └── ws_client.dart         — WebSocket (dart:io), ping/pong, reconnect
     ├── providers/
     │   ├── data_providers.dart    — database, secureStorage, wsClient, clientId
-    │   ├── auth_provider.dart     — логин, обработка всех кадров, реконнект
+    │   ├── auth_provider.dart     — логин, обработка всех кадров, E2E, реконнект
     │   ├── messages_provider.dart — StreamProvider из Drift
-    │   ├── outbox_provider.dart   — отправка, resendAll после реконнекта
+    │   ├── outbox_provider.dart   — отправка, E2E-шифрование, resendAll
     │   ├── reactions_provider.dart — реакции (одна на пользователя)
     │   ├── presence_provider.dart — онлайн-статусы участников
+    │   ├── profiles_provider.dart — имена и аватарки пользователей/групп
+    │   ├── untrusted_provider.dart — TOFU-диалог подтверждения ключа
+    │   ├── security_notice_provider.dart — баннер «ключ безопасности изменился»
+    │   ├── notifications_provider.dart — in-app уведомления
+    │   ├── unread_provider.dart   — непрочитанные
+    │   ├── history_provider.dart  — срок хранения истории
     │   ├── theme_provider.dart    — тёмная/светлая тема
     │   ├── font_scale_provider.dart — размер шрифта (мелкий/обычный/крупный)
     │   └── link_preview_provider.dart — store и сервис превью ссылок
     ├── screens/
     │   ├── login_screen.dart      — ввод токена
-    │   ├── chat_list_screen.dart  — список чатов (имя оппонента)
-    │   ├── chat_screen.dart       — сообщения, отправка, reply/forward, реакции, медиа, превью ссылок
-    │   ├── settings_screen.dart   — тема, размер шрифта, превью ссылок
+    │   ├── chat_list_screen.dart  — список чатов (личные и группы)
+    │   ├── chat_screen.dart       — сообщения, отправка, reply/forward, реакции, медиа
+    │   ├── profile_screen.dart    — имя/аватарка, название/аватарка группы
+    │   ├── settings_screen.dart   — тема, размер шрифта, превью ссылок, история
+    │   ├── superseded_screen.dart — сессия вытеснена (вход с другого устройства)
     │   ├── image_full_screen.dart — полноэкранный просмотр фото
     │   └── video_bubble.dart      — воспроизведение видео (chewie/video_player)
     ├── widgets/
+    │   ├── user_avatar.dart       — аватарка пользователя (кэш/заглушка)
+    │   ├── group_avatar.dart      — аватарка группы
+    │   ├── avatar_cropper.dart    — кроп аватарки
+    │   ├── in_app_banner.dart     — баннеры уведомлений/безопасности
     │   └── link_preview_card.dart — карточка превью и промпт «Включить превью»
     └── services/
-        ├── media_service.dart     — HTTP upload/download медиа
+        ├── signal_service.dart    — E2E: libsignal, bundle, шифрование/расшифровка
+        ├── media_service.dart     — HTTP upload/download медиа + AES-256-GCM
+        ├── avatar_service.dart    — сжатие, upload/download, кэш аватарок
+        ├── history_service.dart   — очистка истории по сроку хранения
         ├── open_external.dart     — открытие файлов (gio на Linux, fallback OpenFilex)
         ├── video_thumb.dart       — кадр-превью для видео (video_thumbnail / ffmpeg)
         ├── link_preview.dart      — загрузка og-метаданных и картинки превью
@@ -104,12 +134,25 @@ WebSocket — транспорт, offline-first: UI читает из БД, WS �
 ## Что реализовано
 
 - Логин по токену, автологин (secure storage).
-- Список чатов, имя оппонента.
+- Список чатов: личные (имя собеседника) и группы (название, аватарка).
 - Приём/отправка сообщений, дедуп по `(chatId, seq)`.
+- E2E-шифрование (libsignal):
+  - 1:1 — PQXDH (X3DH + Kyber1024) + Double Ratchet;
+  - группы — Sender Keys; SKDM рассылается по 1:1-сессиям до текста;
+  - TOFU: смена identity key человека → блокировка отправки + диалог
+    подтверждения; для бота `DeepSeek` (без персистентности) новый identity
+    принимается автоматически;
+  - `key_request` от собеседника = жёсткий сброс: сессия, свои sender keys,
+    `pending_key`→`signal_error`, принудительная рассылка новых SKDM;
+  - `pending_key` для «позднего участника» группы + авто-повтор после SKDM.
 - Статусы: ⏳ (`pending`/`queued`), ✓ (`delivered`), ✓✓ (`read`).
 - `ack` на входящие, `read` по видимым сообщениям (`VisibilityDetector`).
-- Outbox: повторная отправка после реконнекта (`resendAll`).
-- Реконнект с бэкоффом (1s→30s).
+- Outbox: E2E-шифрование на отправке (открытым текстом не уходит), повторная
+  отправка после реконнекта (`resendAll`).
+- SQLCipher: ключ БД в secure storage; срок хранения истории; `read_hwm`
+  без отката.
+- Реконнект с бэкоффом (1s→30s); экран «сессия вытеснена» при входе с другого
+  устройства.
 - Автоскролл к новому/своему сообщению.
 - Время в сообщениях (`hh:mm` сегодня, `YYYY-MM-DD hh:mm` иначе).
 - Фокус остаётся в поле после отправки; Shift+Enter — новая строка.
@@ -117,8 +160,11 @@ WebSocket — транспорт, offline-first: UI читает из БД, WS �
 - Reply: ответ на сообщение с превью исходного.
 - Forward: пересылка в другой чат, блок «Переслано из …».
 - Реакции: эмодзи-пикер, одна реакция на пользователя на сообщение.
-- Медиа: отправка фото/видео/файлов, upload/download, полноэкранный просмотр.
+- Медиа: отправка фото/видео/файлов, upload/download, полноэкранный просмотр;
+  файлы шифруются AES-256-GCM, ключ — внутри E2E-сообщения.
+- Аватарки пользователей и групп: кроп, сжатие 512×512, кэш по версии.
 - Presence: онлайн-статусы участников (`presence_query`).
+- Уведомления: in-app баннеры о новых сообщениях.
 - Настройки: тёмная тема, размер шрифта (мелкий/обычный/крупный).
 - Превью ссылок: карточка под сообщением (og:image, заголовок, описание, домен),
   тап по карточке открывает ссылку в браузере.
@@ -145,7 +191,13 @@ WebSocket — транспорт, offline-first: UI читает из БД, WS �
 - Кодировки: `Content-Type` → `<meta charset>` → UTF-8; поддержаны windows-1251
   и KOI8-R (для старых сайтов).
 
-## Что дальше
+## Ограничения
 
-- E2E-шифрование текста (`enc:"aesgcm-v1"`, TOFU + X25519 + AES-GCM).
-- Группы (сервер уже заложил `chat_id`/`members`).
+- Одно соединение на `client_id` — мультиустройство не поддерживается
+  (новый вход вытесняет старую сессию, см. `superseded_screen.dart`).
+- История хранится только локально; сервер её не хранит.
+- Состав групп задаёт админ в `chats.json`; клиент может менять только
+  название и аватарку группы.
+
+Возможные улучшения: верификация ключей по fingerprint (сравнение вручную/QR),
+мультиустройство.
