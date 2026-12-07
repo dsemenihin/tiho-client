@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:libsignal/libsignal.dart';
 import 'package:uuid/uuid.dart';
@@ -33,6 +34,33 @@ class _Prepared {
   final bool untrusted;
 }
 
+/// Диагностический лог только в debug-сборке (как в auth_provider):
+/// в лог попадают ТОЛЬКО метаданные (участник, маркер payload), без
+/// текста сообщений и без ключей.
+void _log(String message) {
+  if (kDebugMode) debugPrint(message);
+}
+
+/// Бот (DeepSeek) работает без персистентности: при каждом перезапуске
+/// генерирует новые ключи. Спрашивать пользователя про смену его identity
+/// key бессмысленно (это не человек и не компрометация), а молчаливый сбой
+/// SKDM/1:1 навсегда ломает переписку с ботом. Поэтому для бота новый ключ
+/// принимаем автоматически; для людей TOFU-диалог остаётся.
+bool _isBotId(String id) => id.toLowerCase() == 'deepseek';
+
+/// Hex-маркер типа сообщения из payload (`0x03` PreKey / `0x02` Signal).
+/// Нужен для диагностики: после сброса сессии SKDM обязан уходить как
+/// PreKey (0x03), иначе бот с потерянными ключами его не расшифрует.
+String _markerOf(String payload) {
+  try {
+    final raw = base64Decode(payload);
+    if (raw.isEmpty) return '??';
+    return raw[0].toRadixString(16).padLeft(2, '0');
+  } catch (_) {
+    return '??';
+  }
+}
+
 class OutboxNotifier extends Notifier<void> {
   /// Чаты, для которых свой sender key уже создан и SKDM разослан.
   /// Нужно, чтобы не пересоздавать ключ и не спамить SKDM при каждой
@@ -43,6 +71,16 @@ class OutboxNotifier extends Notifier<void> {
 
   @override
   void build() {}
+
+  /// Сбрасывает отметку «SKDM разослан» для всех чатов.
+  ///
+  /// Нужен при получении `key_request` от собеседника, потерявшего ключи
+  /// (например, рестарт бота): мы сбрасываем свои sender keys в БД, но
+  /// `_skdmSent` в памяти всё ещё содержит chatId. Без очистки
+  /// `_broadcastSkdm` решит «уже разослано» и НЕ пересоздаст ключ, из-за
+  /// чего `groupEncrypt` упадёт и сообщение зависнет в outbox. После
+  /// очистки следующая отправка пересоздаст ключ и разошлёт новый SKDM.
+  void resetSkdmSent() => _skdmSent.clear();
 
   Future<void> send({
     required String chatId,
@@ -254,8 +292,39 @@ class OutboxNotifier extends Notifier<void> {
         Uint8List.fromList(utf8.encode(plaintext)),
         remoteBundle: bundle,
       );
+      _log('1:1 to=$opponent marker=0x${_markerOf(cipher)}');
       return _Prepared(cipher, kEncSignal);
     } on UntrustedIdentityError {
+      // Ключ собеседника изменился. Для бота (нет персистентности: после
+      // рестарта новые ключи) принимаем новый ключ автоматически и сразу
+      // повторяем — иначе 1:1 навсегда зависает в untrusted_identity.
+      // Для людей оставляем TOFU-диалог с подтверждением.
+      final token = _token();
+      if (_isBotId(opponent) && token != null) {
+        try {
+          final accepted = await signal.acceptNewIdentity(
+            token: token,
+            remoteAddress: remote,
+          );
+          if (accepted) {
+            final fresh = await signal.fetchBundle(
+              token: token,
+              userId: opponent,
+            );
+            final cipher = await signal.encryptToPayload(
+              remote,
+              Uint8List.fromList(utf8.encode(plaintext)),
+              remoteBundle: fresh,
+            );
+            _log(
+              '1:1 identity accepted to=$opponent marker=0x${_markerOf(cipher)}',
+            );
+            return _Prepared(cipher, kEncSignal);
+          }
+        } catch (_) {
+          // Не получилось — сообщение останется в outbox до следующей попытки.
+        }
+      }
       // Ключ собеседника изменился — блокируем отправку до подтверждения.
       return _Prepared(plaintext, kEncSignal, untrusted: true);
     } catch (_) {
@@ -350,41 +419,110 @@ class OutboxNotifier extends Notifier<void> {
     var allDelivered = true;
 
     for (final member in members) {
-      final remote = ProtocolAddress(name: member, deviceId: 1);
-      final hasSession = await signal.hasSession(remote);
-
-      PreKeyBundle? bundle;
-      if (!hasSession) {
-        if (token != null) {
-          bundle = await signal.fetchBundle(token: token, userId: member);
-        }
-        if (bundle == null) {
-          // Нет сессии и ключей — просим bundle, SKDM дошлём позже.
-          ws.sendKeyRequest(to: member);
-          allDelivered = false;
-          continue;
-        }
-      }
-
-      try {
-        // SKDM шифруем 1:1 через Signal (enc=skdm), чтобы сервер не видел.
-        final payload = await signal.encryptToPayload(
-          remote,
-          Uint8List.fromList(utf8.encode(skdmB64)),
-          remoteBundle: bundle,
-        );
-        final ok = ws.sendMsg(
-          chatId: chatId,
-          clientMsgId: const Uuid().v4(),
-          payload: payload,
-          enc: kEncSkdm,
-        );
-        if (!ok) allDelivered = false;
-      } catch (_) {
+      final payload = await _encryptSkdmFor(signal, token, member, skdmB64);
+      if (payload == null) {
+        // Нет сессии/ключей и авто-принятие не помогло — просим bundle,
+        // SKDM дошлём позже (после bundle или следующего key_request).
+        ws.sendKeyRequest(to: member);
         allDelivered = false;
+        continue;
       }
+      // Диагностика: 0x03 (PreKey) — сессия устанавливается заново;
+      // 0x02 (Signal) — используется старая сессия. После key_request нам
+      // нужен именно 0x03, иначе бот с потерянными ключами не расшифрует.
+      _log('SKDM to=$member chat=$chatId marker=0x${_markerOf(payload)}');
+      final ok = ws.sendMsg(
+        chatId: chatId,
+        clientMsgId: const Uuid().v4(),
+        payload: payload,
+        enc: kEncSkdm,
+      );
+      if (!ok) allDelivered = false;
     }
     return allDelivered;
+  }
+
+  /// Шифрует SKDM для участника [member] по его 1:1 сессии.
+  ///
+  /// Возвращает payload (base64 с маркером типа) или null, если доставить
+  /// нельзя: нет сессии и bundle недоступен.
+  ///
+  /// При UntrustedIdentityError у бота автоматически принимаем новый
+  /// identity key и повторяем попытку. Без этого SKDM молча не уходил бы
+  /// (ошибка проглатывалась), и группа навсегда оставалась бы
+  /// нерасшифровываемой у бота после его перезапуска.
+  Future<String?> _encryptSkdmFor(
+    SignalService signal,
+    String? token,
+    String member,
+    String skdmB64,
+  ) async {
+    final remote = ProtocolAddress(name: member, deviceId: 1);
+    final plaintext = Uint8List.fromList(utf8.encode(skdmB64));
+
+    Future<String?> attempt() async {
+      PreKeyBundle? bundle;
+      if (!await signal.hasSession(remote)) {
+        if (token == null) return null;
+        bundle = await signal.fetchBundle(token: token, userId: member);
+        if (bundle == null) return null;
+      }
+      return signal.encryptToPayload(remote, plaintext, remoteBundle: bundle);
+    }
+
+    try {
+      return await attempt();
+    } on UntrustedIdentityError {
+      if (!_isBotId(member) || token == null) {
+        _log('SKDM untrusted identity to=$member (нужно подтверждение)');
+        return null;
+      }
+      try {
+        final accepted = await signal.acceptNewIdentity(
+          token: token,
+          remoteAddress: remote,
+        );
+        if (!accepted) {
+          _log('SKDM identity accept failed to=$member');
+          return null;
+        }
+        _log('SKDM identity accepted to=$member (bot restart)');
+        // После trustIdentity сессия удалена — attempt() выполнит X3DH
+        // по свежему bundle и вернёт PreKeySignalMessage (0x03).
+        return await attempt();
+      } catch (_) {
+        return null;
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Принудительно пересоздаёт и рассылает SKDM во все групповые чаты.
+  ///
+  /// Вызывается по `key_request` от собеседника, потерявшего ключи
+  /// (например, бот перезапустился и забыл все sender keys). Полагаться на
+  /// [resendAll] нельзя: если outbox пуст, он ничего не отправит, и
+  /// собеседник останется без ключа до следующего сообщения.
+  Future<void> rebroadcastGroupKeys() async {
+    final db = ref.read(databaseProvider);
+    if (db == null) return;
+    final ws = ref.read(wsClientProvider);
+    if (!ws.isConnected) return;
+    final me = _myClientId();
+    final chats = await db.allChats();
+    for (final chat in chats) {
+      final members = chat.membersJson
+          .split(',')
+          .where((p) => p.isNotEmpty)
+          .toList();
+      if (members.length <= 2) continue; // 1:1 — не группа
+      if (!members.contains(me)) continue; // не наш чат (на всякий случай)
+      // Снимаем отметку, иначе _broadcastSkdm решит «уже разослано».
+      _skdmSent.remove(chat.chatId);
+      final delivered = await _broadcastSkdm(chat.chatId, chat.chatId);
+      _log('SKDM rebroadcast chat=${chat.chatId} delivered=$delivered');
+    }
   }
 
   /// true, если чат 1:1 (ровно 2 участника) — для него включаем E2E.

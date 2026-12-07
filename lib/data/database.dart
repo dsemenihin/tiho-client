@@ -232,6 +232,10 @@ class AppDatabase extends _$AppDatabase {
     )..where((t) => t.chatId.equals(chatId))).getSingleOrNull();
   }
 
+  /// Все чаты (для массовых операций, например рассылки SKDM по группам
+  /// при получении `key_request`).
+  Future<List<Chat>> allChats() => select(chats).get();
+
   Future<void> upsertChat(
     String chatId,
     List<String> members,
@@ -353,6 +357,23 @@ class AppDatabase extends _$AppDatabase {
     }
     q.orderBy([(t) => OrderingTerm.asc(t.seq)]);
     return q.get();
+  }
+
+  /// Помечает нерасшифрованные сообщения от [from] как окончательно
+  /// потерянные (enc='signal_error').
+  ///
+  /// Нужно, когда ключи собеседника потеряны безвозвратно (например,
+  /// рестарт бота без персистентности: его sender keys исчезли). Повторная
+  /// расшифровка таких сообщений невозможна, а попытки при каждом новом
+  /// SKDM только засоряют лог и UI. Историю НЕ удаляем — пользователь
+  /// увидит «не удалось прочитать».
+  ///
+  /// Возвращает число затронутых сообщений.
+  Future<int> markPendingKeyAsLost(String from) {
+    return (update(messages)..where(
+          (t) => t.from.equals(from) & t.enc.equals('pending_key'),
+        ))
+        .write(const MessagesCompanion(enc: Value('signal_error')));
   }
 
   /// Заменяет payload сообщения на расшифрованный открытый текст и
@@ -717,6 +738,9 @@ class AppDatabase extends _$AppDatabase {
       (delete(signalSkdmCache)
             ..where((t) => t.distributionId.equals(distributionId)))
           .go();
+
+  /// Удаляет ВЕСЬ кэш SKDM (при сбросе всех sender keys по key_request).
+  Future<void> deleteAllCachedSkdm() => delete(signalSkdmCache).go();
 }
 
 LazyDatabase _openConnection(String clientId) {

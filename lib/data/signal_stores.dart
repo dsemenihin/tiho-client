@@ -402,6 +402,13 @@ class DbSenderKeyStore implements SenderKeyStore {
         ))
         .go();
   }
+
+  /// Удаляет ВСЕ sender keys (при получении key_request от собеседника,
+  /// потерявшего ключи, например после рестарта бота). Следующая отправка
+  /// в группу пересоздаст ключ и разошлёт новый SKDM.
+  Future<void> deleteAllSenderKeys() async {
+    await _db.delete(_db.signalSenderKeys).go();
+  }
 }
 
 // ---------- Инициализация identity ----------

@@ -560,6 +560,17 @@ class SignalService {
     await _db.deleteCachedSkdm(distId);
   }
 
+  /// Сбрасывает ВСЕ свои sender keys и весь кэш SKDM.
+  ///
+  /// Нужен при получении `key_request` от собеседника, потерявшего ключи
+  /// (например, после рестарта бота): следующая отправка в любую группу
+  /// пересоздаст sender key и разошлёт новый SKDM, который собеседник
+  /// сможет расшифровать.
+  Future<void> resetAllSenderKeys() async {
+    await _senderKeyStore.deleteAllSenderKeys();
+    await _db.deleteAllCachedSkdm();
+  }
+
   /// Обрабатывает входящий SKDM от участника [senderAddress].
   /// Сохраняет его sender key, чтобы расшифровывать его сообщения.
   /// Повторный SKDM от того же отправителя заменяет старый ключ (TOFU).

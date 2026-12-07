@@ -345,10 +345,15 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
 
   /// Обработка кадра `key_request` от собеседника (E2E).
   ///
-  /// Собеседник просит переопубликовать наш bundle — и, что важнее,
-  /// сообщает о рассинхроне сессии (например, переустановил приложение).
-  /// Сбрасываем сессию с ним, чтобы наше следующее сообщение установило
-  /// новую сессию через X3DH по свежему bundle, и переопубликовываем свой.
+  /// `key_request` — абсолютный триггер «забыть всё, что было раньше»:
+  /// собеседник (в первую очередь бот без персистентности) потерял ключи и
+  /// не может расшифровать ни наши 1:1 сообщения, ни SKDM. Поэтому:
+  ///   1) сбрасываем сессию с ним и ВСЕ свои sender keys (ключ пересоздастся);
+  ///   2) помечаем его нерасшифрованные входящие как окончательно
+  ///      потерянные (повторные попытки бессмысленны и только шумят);
+  ///   3) принудительно пересоздаём и рассылаем SKDM по всем группам
+  ///      (resendAll зависит от непустого outbox и может ничего не сделать);
+  ///   4) переотправляем зависшие сообщения и переопубликовываем bundle.
   Future<void> _handleKeyRequest(Map<String, dynamic> frame) async {
     final from = frame['from'] as String?;
     final signal = ref.read(signalServiceProvider);
@@ -359,6 +364,42 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       } catch (e) {
         _log('deleteSession on key_request failed from=$from: ${e.runtimeType}');
       }
+      // Собеседник потерял ключи (например, рестарт бота) и не может
+      // расшифровать наши групповые сообщения. Сбрасываем ВСЕ свои sender
+      // keys: следующий SKDM пересоздаст ключ с нуля.
+      try {
+        await signal.resetAllSenderKeys();
+        _log('ALL SENDER KEYS RESET on key_request from=$from');
+      } catch (e) {
+        _log('resetAllSenderKeys on key_request failed: ${e.runtimeType}');
+      }
+      // Входящие от него, которые не расшифровались (pending_key), уже не
+      // расшифровать никогда: его ключи потеряны. Переводим в signal_error,
+      // чтобы не пытаться повторно при каждом SKDM. Историю не удаляем —
+      // пользователь увидит «не удалось прочитать».
+      final db = ref.read(databaseProvider);
+      if (db != null) {
+        try {
+          final marked = await db.markPendingKeyAsLost(from);
+          if (marked > 0) {
+            _log('PENDING_KEY marked lost from=$from count=$marked');
+          }
+        } catch (e) {
+          _log('markPendingKeyAsLost failed: ${e.runtimeType}');
+        }
+      }
+      // Сбрасываем отметку «SKDM разослан» в outbox: иначе _broadcastSkdm
+      // решит «уже разослано» и НЕ пересоздаст ключ.
+      ref.read(outboxProvider.notifier).resetSkdmSent();
+      // Принудительно разослать новые SKDM по всем группам, затем
+      // переотправить зависшие сообщения. Последовательно: ключ обязан уйти
+      // ДО текста (сервер присвоит SKDM меньший seq), и не должно быть гонки
+      // двух параллельных _broadcastSkdm.
+      unawaited(() async {
+        final outbox = ref.read(outboxProvider.notifier);
+        await outbox.rebroadcastGroupKeys();
+        await outbox.resendAll();
+      }());
     }
     await _publishBundle();
   }
@@ -536,6 +577,45 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
               );
             } catch (e2) {
               _log('session reset failed from=$from: ${e2.runtimeType}');
+            }
+          }
+          // MAC fail (invalidMessage) — ключи не сходятся. Типичная причина:
+          // собеседник (бот) перезапустился и потерял ключи (stateless),
+          // либо у нас устаревший bundle. Сбрасываем сессию и просим
+          // собеседника переопубликовать bundle (key_request), чтобы
+          // следующее сообщение установило свежую сессию через X3DH.
+          if (!isGroup &&
+              e is LibSignalException &&
+              e.code == LibSignalErrorCode.invalidMessage) {
+            try {
+              await signal.deleteSession(remoteAddr);
+              ws.sendKeyRequest(to: from);
+              ref.read(securityNoticeProvider.notifier).mark(chatId);
+              _log(
+                'SESSION RESET requested from=$from chat=$chatId '
+                '(invalidMessage/MAC)',
+              );
+            } catch (e2) {
+              _log('session reset failed from=$from: ${e2.runtimeType}');
+            }
+          }
+          // Группа: MAC fail при расшифровке группового сообщения означает,
+          // что sender key отправителя не сходится (например, отправитель
+          // пересоздал свой ключ). Сбрасываем СВОЙ sender key (пересоздастся
+          // при следующей отправке) и просим отправителя переслать SKDM
+          // (key_request). Сообщение останется pending_key до прихода SKDM.
+          if (isGroup &&
+              e is LibSignalException &&
+              e.code == LibSignalErrorCode.invalidMessage) {
+            try {
+              await signal.resetSenderKey(chatId);
+              ws.sendKeyRequest(to: from);
+              _log(
+                'GROUP SENDER KEY RESET requested from=$from chat=$chatId '
+                '(invalidMessage/MAC)',
+              );
+            } catch (e2) {
+              _log('group sender key reset failed from=$from: ${e2.runtimeType}');
             }
           }
         }
