@@ -7,6 +7,7 @@ import '../providers/font_scale_provider.dart';
 import '../providers/history_provider.dart';
 import '../providers/link_preview_provider.dart';
 import '../providers/notifications_provider.dart';
+import '../providers/smiley_provider.dart';
 import '../providers/theme_provider.dart';
 import '../services/avatar_service.dart';
 import '../services/history_service.dart';
@@ -21,6 +22,7 @@ class SettingsScreen extends ConsumerWidget {
     final isDark = theme == ThemeMode.dark;
     final fontScale = ref.watch(fontScaleProvider);
     final notificationsOn = ref.watch(notificationsEnabledProvider);
+    final smileysOn = ref.watch(smileysEnabledProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -64,6 +66,19 @@ class SettingsScreen extends ConsumerWidget {
             value: notificationsOn,
             onChanged: (v) =>
                 ref.read(notificationsEnabledProvider.notifier).set(v),
+          ),
+          const Divider(),
+          SwitchListTile(
+            title: const Text(
+              'Замена смайлов на эмодзи',
+              style: TextStyle(fontSize: 28),
+            ),
+            subtitle: const Text(
+              'При отправке :) станет 🙂',
+              style: TextStyle(fontSize: 16),
+            ),
+            value: smileysOn,
+            onChanged: (v) => ref.read(smileysEnabledProvider.notifier).set(v),
           ),
           const Divider(),
           const _HistorySection(),

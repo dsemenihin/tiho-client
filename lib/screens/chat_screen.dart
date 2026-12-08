@@ -30,11 +30,13 @@ import '../providers/presence_provider.dart';
 import '../providers/security_notice_provider.dart';
 import '../providers/profiles_provider.dart';
 import '../providers/reactions_provider.dart';
+import '../providers/smiley_provider.dart';
 import '../providers/typing_provider.dart';
 import '../services/avatar_service.dart';
 import '../services/link_preview_store.dart';
 import '../services/media_service.dart';
 import '../services/open_external.dart';
+import '../services/smiley_map.dart';
 import '../services/video_thumb.dart';
 import '../widgets/avatar_cropper.dart';
 import '../widgets/group_avatar.dart';
@@ -360,8 +362,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
   }
 
   Future<void> _send() async {
-    final text = _controller.text.trim();
+    var text = _controller.text.trim();
     if (text.isEmpty) return;
+    // Автозамена текстовых смайлов на эмодзи (переключатель в настройках).
+    // Выполняем до шифрования; историю и поле ввода задним числом не
+    // переписываем.
+    if (ref.read(smileysEnabledProvider)) {
+      text = replaceSmileys(text);
+    }
     // После отправки сообщения набор «закончен»: следующий ввод снова может
     // сразу послать typing (не ждём интервал).
     _lastTypingSentMs = 0;
