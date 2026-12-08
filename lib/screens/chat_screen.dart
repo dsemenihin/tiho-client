@@ -30,6 +30,7 @@ import '../providers/presence_provider.dart';
 import '../providers/security_notice_provider.dart';
 import '../providers/profiles_provider.dart';
 import '../providers/reactions_provider.dart';
+import '../providers/typing_provider.dart';
 import '../services/avatar_service.dart';
 import '../services/link_preview_store.dart';
 import '../services/media_service.dart';
@@ -38,6 +39,7 @@ import '../services/video_thumb.dart';
 import '../widgets/avatar_cropper.dart';
 import '../widgets/group_avatar.dart';
 import '../widgets/link_preview_card.dart';
+import '../widgets/typing_text.dart';
 import '../widgets/user_avatar.dart';
 import 'chat_list_screen.dart'
     show chatsProvider, groupNameOf, isGroupChat, chatTitleOf;
@@ -55,6 +57,10 @@ const _darkReactionOwn = Color(0xFF50D4C3);
 const _darkReactionOther = Color(0xFF254949);
 
 final _urlRegex = RegExp(r'https?://[^\s]+');
+
+/// Интервал отправки кадров `typing` (сек). Серверный лимит — 1/3 с,
+/// клиент шлёт не чаще, чтобы лимит не срабатывал и индикатор не мигал.
+const _typingIntervalSec = 3;
 
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({
@@ -93,6 +99,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
   Message? _replyTo;
   bool _uploading = false;
   bool _showScrollDown = false;
+
+  /// Когда последний раз отправляли кадр `typing` (мс). Троттлинг: не чаще
+  /// раза в [_typingIntervalSec] секунд, чтобы не жечь лимит сервера.
+  int _lastTypingSentMs = 0;
 
   /// Кэш превью ссылок для этого экрана: url -> превью (или null).
   final Map<String, LinkPreview?> _previews = {};
@@ -227,7 +237,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
         return;
       }
 
-
       await Future.delayed(const Duration(milliseconds: 150));
       if (!mounted || _didInitialScroll) return;
       if (!_scrollController.isAttached) return;
@@ -353,6 +362,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
   Future<void> _send() async {
     final text = _controller.text.trim();
     if (text.isEmpty) return;
+    // После отправки сообщения набор «закончен»: следующий ввод снова может
+    // сразу послать typing (не ждём интервал).
+    _lastTypingSentMs = 0;
     Map<String, dynamic>? replyTo;
     final r = _replyTo;
     if (r != null) {
@@ -364,6 +376,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     await ref
         .read(outboxProvider.notifier)
         .send(chatId: widget.chatId, payload: text, replyTo: replyTo);
+  }
+
+  /// Отправляет кадр `typing` не чаще раза в [_typingIntervalSec] секунд
+  /// (PROTOCOL.md §4.12). Пустой текст не считаем набором; в чат бота
+  /// (DeepSeek) не шлём — бот индикаторы не показывает.
+  void _maybeSendTyping(String text) {
+    if (text.trim().isEmpty) return;
+    if (_isDeepSeekChat()) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastTypingSentMs < _typingIntervalSec * 1000) return;
+    _lastTypingSentMs = now;
+    ref.read(wsClientProvider).sendTyping(chatId: widget.chatId);
   }
 
   Future<void> _confirmClear(BuildContext context) async {
@@ -1381,7 +1405,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
       _markNewMessagesForPreview(list);
     });
 
-
     final reactionsBySeq = <int, List<Reaction>>{};
     for (final r in reactions) {
       reactionsBySeq.putIfAbsent(r.seq, () => []).add(r);
@@ -1420,7 +1443,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     final opponentId = isGroup
         ? null
         : (widget.opponentId ??
-            members.firstWhere((m) => m != myId, orElse: () => ''));
+              members.firstWhere((m) => m != myId, orElse: () => ''));
 
     // TOFU: как только собеседник помечен «ключ изменился» — показываем
     // диалог подтверждения (один раз на собеседника).
@@ -1434,8 +1457,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
       }
     });
 
-    final presenceInfo =
-        opponentId != null ? ref.watch(presenceProvider)[opponentId] : null;
+    final presenceInfo = opponentId != null
+        ? ref.watch(presenceProvider)[opponentId]
+        : null;
     final online = presenceInfo?.online ?? false;
     final lastSeen = presenceInfo?.lastSeen ?? 0;
 
@@ -1446,8 +1470,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
         : (groupTitle ?? widget.title ?? groupNameOf(widget.chatId));
 
     // В группе «онлайн» — если в сети хотя бы один участник (кроме меня).
-    final groupOnline = isGroup &&
-        members.any((m) => m != myId && (ref.watch(presenceProvider)[m]?.online ?? false));
+    final groupOnline =
+        isGroup &&
+        members.any(
+          (m) => m != myId && (ref.watch(presenceProvider)[m]?.online ?? false),
+        );
     // Подпись под названием группы: число участников со склонением
     // по правилам русского языка (1 участник, 2 участника, 5 участников).
     // Позже по ней сделаем клик — детально кто и когда был онлайн.
@@ -1456,6 +1483,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     final groupSubtitle = isGroup && members.isNotEmpty
         ? participantsLabel(members.length)
         : null;
+
+    // Индикатор набора (PROTOCOL.md §4.12): эфемерный, живёт ~5 с.
+    // watch нужен, чтобы шапка обновилась и при новом кадре, и когда
+    // фоновая чистка погасит индикатор по TTL.
+    ref.watch(typingProvider);
+    final typingText = typingLabel(
+      ref.read(typingProvider.notifier).typers(widget.chatId),
+      profiles,
+      isGroup: isGroup,
+    );
 
     return Scaffold(
       backgroundColor: isDark ? _darkBg : null,
@@ -1494,33 +1531,57 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                     overflow: TextOverflow.ellipsis,
                   ),
                   if (opponentId != null)
-                    Text(
-                      presenceStatusText(online: online, lastSeen: lastSeen),
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: online
-                            ? Colors.green
-                            : (isDark ? _darkPreview : Colors.black54),
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    )
-                  else if (groupSubtitle != null)
+                    // Пока собеседник печатает — статус уступаем индикатору
+                    // с анимированным троеточием («печатает.» → «печатает»).
+                    typingText.isNotEmpty
+                        ? TypingText(
+                            text: typingText,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              color: Colors.green,
+                            ),
+                          )
+                        : Text(
+                            presenceStatusText(
+                              online: online,
+                              lastSeen: lastSeen,
+                            ),
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: online
+                                  ? Colors.green
+                                  : (isDark ? _darkPreview : Colors.black54),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          )
+                  else if (typingText.isNotEmpty || groupSubtitle != null)
                     // Группа: число участников; зелёным, если кто-то онлайн.
                     // Тап открывает список участников с их статусом.
+                    // Пока печатают — подпись про набор не кликабельна.
                     GestureDetector(
-                      onTap: () => _showMembersSheet(members),
-                      child: Text(
-                        groupSubtitle,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: groupOnline
-                              ? Colors.green
-                              : (isDark ? _darkPreview : Colors.black54),
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      onTap: typingText.isEmpty
+                          ? () => _showMembersSheet(members)
+                          : null,
+                      child: typingText.isNotEmpty
+                          ? TypingText(
+                              text: typingText,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                color: Colors.green,
+                              ),
+                            )
+                          : Text(
+                              groupSubtitle ?? '',
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: groupOnline
+                                    ? Colors.green
+                                    : (isDark ? _darkPreview : Colors.black54),
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                     ),
                 ],
               ),
@@ -1605,8 +1666,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                                 m.enc != 'signal_error' &&
                                 m.enc != 'pending_key')
                               _buildMessageText(m.payload, isDark),
-                            if (m.payload.isNotEmpty &&
-                                m.enc != 'pending_key')
+                            if (m.payload.isNotEmpty && m.enc != 'pending_key')
                               _previewBlock(m.payload, isDark),
                             if (msgReactions.isNotEmpty)
                               _reactionsRow(msgReactions, isDark),
@@ -1698,8 +1758,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                         // Отступ «пустой» стороны баббла — доля ширины экрана
                         // (12%, но не меньше 40 px): на телефоне бабблы шире,
                         // на десктопе остаётся заметный отступ.
-                        final sideGap = (MediaQuery.sizeOf(context).width * 0.12)
-                            .clamp(40.0, double.infinity);
+                        final sideGap =
+                            (MediaQuery.sizeOf(context).width * 0.12).clamp(
+                              40.0,
+                              double.infinity,
+                            );
 
                         return GestureDetector(
                           behavior: HitTestBehavior.opaque,
@@ -1807,6 +1870,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                       focusNode: _focusNode,
                       keyboardType: TextInputType.multiline,
                       textInputAction: TextInputAction.newline,
+                      onChanged: _maybeSendTyping,
                       minLines: 1,
                       maxLines: 6,
                       style: TextStyle(
@@ -1925,23 +1989,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                   alignment: Alignment.centerLeft,
                   child: Text(
                     'Редактировать группу',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                   ),
                 ),
               ),
               ListTile(
                 leading: const Icon(Icons.edit),
-                title: const Text('Изменить название',
-                    style: TextStyle(fontSize: 20)),
+                title: const Text(
+                  'Изменить название',
+                  style: TextStyle(fontSize: 20),
+                ),
                 onTap: () => Navigator.pop(ctx, 'title'),
               ),
               ListTile(
                 leading: const Icon(Icons.photo_camera),
-                title: const Text('Сменить аватарку',
-                    style: TextStyle(fontSize: 20)),
+                title: const Text(
+                  'Сменить аватарку',
+                  style: TextStyle(fontSize: 20),
+                ),
                 onTap: () => Navigator.pop(ctx, 'avatar'),
               ),
             ],
@@ -2019,10 +2084,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
         acceptedTypeGroups: const [
           XTypeGroup(
             label: 'Изображения',
-            extensions: [
-              'jpg', 'jpeg', 'png',
-              'JPG', 'JPEG', 'PNG',
-            ],
+            extensions: ['jpg', 'jpeg', 'png', 'JPG', 'JPEG', 'PNG'],
           ),
         ],
       );
@@ -2044,9 +2106,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     final token = await _token();
     if (token == null) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Нет токена авторизации')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Нет токена авторизации')));
       }
       return;
     }

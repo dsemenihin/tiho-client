@@ -181,6 +181,12 @@ class WsClient {
     return send({'type': 'presence_query', 'client_id': clientId});
   }
 
+  /// Индикатор набора (PROTOCOL.md §4.12). Кадр эфемерный: ответа нет,
+  /// сервер пересылает его остальным участникам чата и ничего не хранит.
+  bool sendTyping({required String chatId}) {
+    return send({'type': 'typing', 'chat_id': chatId});
+  }
+
   bool sendReaction({
     required String chatId,
     required int seq,

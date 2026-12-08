@@ -10,9 +10,11 @@ import '../providers/data_providers.dart';
 import '../providers/notifications_provider.dart';
 import '../providers/presence_provider.dart';
 import '../providers/profiles_provider.dart';
+import '../providers/typing_provider.dart';
 import '../providers/unread_provider.dart';
 import '../services/video_thumb.dart';
 import '../widgets/group_avatar.dart';
+import '../widgets/typing_text.dart';
 import '../widgets/user_avatar.dart';
 import 'chat_screen.dart';
 import 'profile_screen.dart';
@@ -30,8 +32,10 @@ final lastMessagesProvider = StreamProvider<Map<String, Message>>((ref) {
   return db.watchLastMessages();
 });
 
-final readHwmProvider =
-    StreamProvider.family<List<ReadHwmData>, String>((ref, chatId) {
+final readHwmProvider = StreamProvider.family<List<ReadHwmData>, String>((
+  ref,
+  chatId,
+) {
   final db = ref.watch(databaseProvider);
   if (db == null) return const Stream.empty();
   return db.watchReadHwm(chatId);
@@ -40,6 +44,7 @@ final readHwmProvider =
 const _darkBg = Color(0xFF282E33);
 const _darkName = Color(0xFFF5F5F5);
 const _darkPreview = Color(0xFF7A808A);
+const _darkTyping = Color(0xFF40E6C5);
 
 class ChatListScreen extends ConsumerStatefulWidget {
   const ChatListScreen({super.key});
@@ -97,6 +102,9 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
       AuthAuthenticated(:final clientId) => clientId,
       _ => '?',
     };
+    // Индикатор набора (PROTOCOL.md §4.12): watch — чтобы строки чатов
+    // обновлялись и на новом кадре, и когда TTL погасит индикатор.
+    ref.watch(typingProvider);
 
     final nameStyle = TextStyle(
       color: isDark ? _darkName : null,
@@ -126,9 +134,9 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
             icon: const Icon(Icons.edit, size: 28),
             tooltip: 'Профиль',
             onPressed: () {
-              Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => const ProfileScreen(),
-              ));
+              Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const ProfileScreen()));
             },
           ),
           IconButton(
@@ -151,12 +159,16 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                     const Divider(height: 1),
                     ListTile(
                       leading: const Icon(Icons.settings, size: 28),
-                      title: const Text('Настройки',
-                          style: TextStyle(fontSize: 28)),
+                      title: const Text(
+                        'Настройки',
+                        style: TextStyle(fontSize: 28),
+                      ),
                       onTap: () {
-                        Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => const SettingsScreen(),
-                        ));
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const SettingsScreen(),
+                          ),
+                        );
                       },
                     ),
                   ],
@@ -168,25 +180,33 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
               final opponent = opponentId(chat, myId);
               // Для группы «онлайн» — если в сети хотя бы один участник.
               final online = group
-                  ? otherMembers(chat, myId)
-                      .any((m) => presence[m]?.online ?? false)
+                  ? otherMembers(
+                      chat,
+                      myId,
+                    ).any((m) => presence[m]?.online ?? false)
                   : (presence[opponent]?.online ?? false);
               // Название: «Группа (N)» или display_name собеседника.
               final chatTitle = chatTitleOf(chat, myId, profiles);
+              // «печатает…» вместо превью последнего сообщения.
+              final typingText = typingLabel(
+                ref.read(typingProvider.notifier).typers(chat.chatId),
+                profiles,
+                isGroup: group,
+              );
               // В группе показываем автора последнего сообщения.
               final lastFrom = lastMessages[chat.chatId]?.from;
-              final showAuthor = group &&
-                  lastFrom != null &&
-                  lastFrom != myId;
+              final showAuthor = group && lastFrom != null && lastFrom != myId;
 
               final lastMsg = lastMessages[chat.chatId];
-              final hwm = ref.watch(readHwmProvider(chat.chatId)).value ??
+              final hwm =
+                  ref.watch(readHwmProvider(chat.chatId)).value ??
                   const <ReadHwmData>[];
               var myUpTo = 0;
               for (final h in hwm) {
                 if (h.reader == myId && h.upTo > myUpTo) myUpTo = h.upTo;
               }
-              final unread = lastMsg != null &&
+              final unread =
+                  lastMsg != null &&
                   lastMsg.from != myId &&
                   lastMsg.seq > myUpTo;
 
@@ -217,13 +237,14 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                 subtitle: _buildPreview(
                   lastMsg,
                   previewStyle.copyWith(
-                    fontWeight:
-                        unread ? FontWeight.bold : FontWeight.normal,
+                    fontWeight: unread ? FontWeight.bold : FontWeight.normal,
+                    color: typingText.isEmpty
+                        ? null
+                        : (isDark ? _darkTyping : Colors.blue),
                   ),
                   isDark,
-                  author: showAuthor
-                      ? displayNameOf(profiles, lastFrom)
-                      : null,
+                  author: showAuthor ? displayNameOf(profiles, lastFrom) : null,
+                  typingText: typingText,
                 ),
                 trailing: _buildTrailing(
                   lastMsg,
@@ -231,16 +252,18 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
                   isDark,
                 ),
                 onTap: () {
-                  Navigator.of(context).push(MaterialPageRoute(
-                    builder: (_) => ChatScreen(
-                      chatId: chat.chatId,
-                      title: chatTitle,
-                      // В группе нет одного «оппонента» — шапка покажет
-                      // название группы и число участников.
-                      opponentId: group ? null : opponent,
-                      membersJson: chat.membersJson,
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ChatScreen(
+                        chatId: chat.chatId,
+                        title: chatTitle,
+                        // В группе нет одного «оппонента» — шапка покажет
+                        // название группы и число участников.
+                        opponentId: group ? null : opponent,
+                        membersJson: chat.membersJson,
+                      ),
                     ),
-                  ));
+                  );
                 },
               );
             },
@@ -315,13 +338,19 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
   }
 
   /// Превью последнего сообщения. [author] — имя автора для групповых
-  /// чатов (показывается префиксом «Имя: текст»).
+  /// чатов (показывается префиксом «Имя: текст»). [typingText] — строка
+  /// индикатора набора: если непустая, она заменяет превью целиком.
   Widget _buildPreview(
     Message? m,
     TextStyle style,
     bool isDark, {
     String? author,
+    String? typingText,
   }) {
+    if (typingText != null && typingText.isNotEmpty) {
+      // Анимированное троеточие: «печатает.» → «печатает..» → «печатает...».
+      return TypingText(text: typingText, style: style);
+    }
     if (m == null) {
       return Text('Нет сообщений', style: style, maxLines: 1);
     }
@@ -376,8 +405,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
     // Видео — мини-превью 20×20 (если кадр уже сгенерирован) + текст
     if (mime.startsWith('video/')) {
       final thumb = localPath != null ? thumbPathFor(localPath) : null;
-      final hasThumb =
-          thumb != null && File(thumb).existsSync();
+      final hasThumb = thumb != null && File(thumb).existsSync();
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -508,11 +536,7 @@ bool isGroupChat(Chat chat) {
 /// Название чата для списка и шапки: для группы — chat_id без префикса
 /// (`grp:team` → «team»), для личного чата — display_name собеседника
 /// с fallback на client_id.
-String chatTitleOf(
-  Chat chat,
-  String myId,
-  Map<String, Profile> profiles,
-) {
+String chatTitleOf(Chat chat, String myId, Map<String, Profile> profiles) {
   if (isGroupChat(chat)) {
     // Название группы, заданное участниками (кадр group/group_update_result),
     // хранится в chats.title. Если ещё не задано — берём из chat_id.
