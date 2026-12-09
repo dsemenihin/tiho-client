@@ -25,6 +25,7 @@ import '../providers/link_preview_provider.dart';
 import '../providers/messages_provider.dart';
 import '../providers/notifications_provider.dart';
 import '../providers/outbox_provider.dart';
+import '../providers/photo_quality_provider.dart';
 import '../providers/untrusted_provider.dart';
 import '../providers/presence_provider.dart';
 import '../providers/security_notice_provider.dart';
@@ -35,6 +36,8 @@ import '../providers/typing_provider.dart';
 import '../services/avatar_service.dart';
 import '../services/link_preview_store.dart';
 import '../services/media_service.dart';
+import '../services/photo_compress_service.dart';
+import '../services/size_format.dart';
 import '../services/open_external.dart';
 import '../services/smiley_map.dart';
 import '../services/video_thumb.dart';
@@ -705,17 +708,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
 
   // ---------- MEDIA ----------
 
-  Future<File?> _copyToPermanent(XFile picked) async {
+  /// Копирует выбранный файл в постоянный каталог медиа чата.
+  ///
+  /// [bytes] — уже подготовленное содержимое (например, сжатое фото),
+  /// [name] — имя файла для сохранения (с правильным расширением).
+  /// Если они не переданы — копируется оригинал как есть.
+  Future<File?> _copyToPermanent(
+    XFile picked, {
+    Uint8List? bytes,
+    String? name,
+  }) async {
     try {
       final appDir = await getApplicationDocumentsDirectory();
       final mediaDir = Directory(p.join(appDir.path, 'media', widget.chatId));
       await mediaDir.create(recursive: true);
-      final name = p.basename(picked.path);
-      final unique = '${DateTime.now().microsecondsSinceEpoch}_$name';
+      final baseName = name ?? p.basename(picked.path);
+      final unique = '${DateTime.now().microsecondsSinceEpoch}_$baseName';
       final dest = File(p.join(mediaDir.path, unique));
 
-      final bytes = await picked.readAsBytes();
-      await dest.writeAsBytes(bytes);
+      final data = bytes ?? await picked.readAsBytes();
+      await dest.writeAsBytes(data);
       return dest;
     } catch (e) {
       debugPrint('COPY ERROR: $e');
@@ -734,24 +746,53 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     }
     if (picked == null) return;
 
-    final copied = await _copyToPermanent(picked);
-    if (copied == null) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Не удалось скопировать файл')),
-        );
-      }
-      return;
-    }
-
-    final file = copied;
-    final mime = mimeFromPath(file.path);
-    final filename = p.basename(picked.path);
-    final token = await _token();
-    if (token == null) return;
-
+    // Сжатие фото занимает до пары секунд — индикатор показываем сразу.
     setState(() => _uploading = true);
     try {
+      var mime = mimeFromPath(picked.path);
+      var filename = p.basename(picked.path);
+      Uint8List? preparedBytes;
+
+      // Фото сжимаем/уменьшаем ДО копирования, шифрования и загрузки.
+      if (mime.startsWith('image/')) {
+        try {
+          final prepared = await preparePhotoForSend(
+            bytes: await picked.readAsBytes(),
+            mime: mime,
+            quality: ref.read(photoQualityProvider),
+            stripExif: ref.read(stripExifProvider),
+          );
+          if (prepared != null) {
+            preparedBytes = prepared.bytes;
+            mime = prepared.mime;
+            // Расширение меняем вместе с mime (png → jpg и наоборот).
+            filename =
+                '${p.basenameWithoutExtension(picked.path)}${prepared.ext}';
+          }
+        } catch (e) {
+          // Сбой подготовки не должен мешать отправить оригинал.
+          debugPrint('PHOTO PREPARE ERROR: $e');
+        }
+      }
+
+      final copied = await _copyToPermanent(
+        picked,
+        bytes: preparedBytes,
+        name: filename,
+      );
+      if (copied == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Не удалось скопировать файл')),
+          );
+        }
+        return;
+      }
+
+      final file = copied;
+      final token = await _token();
+      if (token == null) return;
+
       final svc = MediaService(token: token);
       // E2E: шифруем файл AES-256-GCM и грузим шифротекст. Ключ/nonce
       // уходят получателю внутри зашифрованного сообщения (media map).
@@ -837,6 +878,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
     if (media == null) return const SizedBox.shrink();
     final mime = media['mime'] as String? ?? '';
     final displayName = _mediaDisplayName(media);
+    // Вес шифротекста = сколько реально будет качаться (сжатие уже учтено
+    // при отправке). У старых сообщений поля может не быть — тогда без него.
+    final size = media['size'];
+    final sizeLabel = size is num && size > 0
+        ? formatBytes(size.toInt())
+        : null;
     final localPath = m.mediaLocalPath;
     final status = m.mediaStatus;
 
@@ -864,7 +911,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
                 child: Text(
                   status == 'failed'
                       ? 'Ошибка. Повторить?'
-                      : 'Скачать: $displayName',
+                      : (sizeLabel == null
+                            ? 'Скачать: $displayName'
+                            : 'Скачать ($sizeLabel): $displayName'),
                   style: TextStyle(
                     fontSize: 18,
                     color: isDark ? _darkMsgText : null,
@@ -891,7 +940,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  'Файл недоступен. Скачать?',
+                  sizeLabel == null
+                      ? 'Файл недоступен. Скачать?'
+                      : 'Файл недоступен. Скачать ($sizeLabel)?',
                   style: TextStyle(
                     fontSize: 18,
                     color: isDark ? _darkMsgText : null,

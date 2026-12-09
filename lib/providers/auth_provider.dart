@@ -13,6 +13,7 @@ import '../data/database.dart';
 import '../data/ws_client.dart';
 
 import '../services/history_service.dart';
+import '../services/media_service.dart';
 import '../services/signal_service.dart';
 import 'data_providers.dart';
 import 'notifications_provider.dart';
@@ -141,6 +142,8 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     try {
       await ref.read(secureStorageProvider).delete(key: _tokenKey);
     } catch (_) {}
+    // Не держим в памяти ключи/идентификаторы медиа прошлого аккаунта.
+    MediaService.uploadCache.clear();
     await ref.read(wsClientProvider).disconnect();
     ref.read(clientIdProvider.notifier).set(null);
     ref.read(authTokenProvider.notifier).set(null);

@@ -7,6 +7,7 @@ import '../providers/font_scale_provider.dart';
 import '../providers/history_provider.dart';
 import '../providers/link_preview_provider.dart';
 import '../providers/notifications_provider.dart';
+import '../providers/photo_quality_provider.dart';
 import '../providers/smiley_provider.dart';
 import '../providers/theme_provider.dart';
 import '../services/avatar_service.dart';
@@ -23,6 +24,8 @@ class SettingsScreen extends ConsumerWidget {
     final fontScale = ref.watch(fontScaleProvider);
     final notificationsOn = ref.watch(notificationsEnabledProvider);
     final smileysOn = ref.watch(smileysEnabledProvider);
+    final photoQuality = ref.watch(photoQualityProvider);
+    final stripExif = ref.watch(stripExifProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -66,6 +69,50 @@ class SettingsScreen extends ConsumerWidget {
             value: notificationsOn,
             onChanged: (v) =>
                 ref.read(notificationsEnabledProvider.notifier).set(v),
+          ),
+          const Divider(),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Text(
+              'Качество отправляемых фото',
+              style: TextStyle(fontSize: 28),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final q in PhotoQuality.values)
+                  ChoiceChip(
+                    label: Text(q.label),
+                    selected: photoQuality == q,
+                    onSelected: (_) =>
+                        ref.read(photoQualityProvider.notifier).set(q),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(
+              photoQuality.description,
+              style: const TextStyle(fontSize: 16),
+            ),
+          ),
+          SwitchListTile(
+            title: const Text(
+              'Удалять EXIF (метаданные)',
+              style: TextStyle(fontSize: 28),
+            ),
+            subtitle: const Text(
+              'Геометка, дата и модель камеры не уходят получателю. '
+              'При сжатии SD/HD удаляются всегда.',
+              style: TextStyle(fontSize: 16),
+            ),
+            value: stripExif,
+            onChanged: (v) => ref.read(stripExifProvider.notifier).set(v),
           ),
           const Divider(),
           SwitchListTile(

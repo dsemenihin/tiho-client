@@ -46,6 +46,58 @@ void main() {
     expect(a.cipherBytes, isNot(equals(b.cipherBytes)));
   });
 
+  test('повторное шифрование с reuse даёт тот же шифротекст (дедуп)', () async {
+    final data = Uint8List.fromList(List.generate(300, (i) => (i * 7) % 256));
+    final file = File('${tmp.path}/dedup.bin');
+    await file.writeAsBytes(data);
+
+    final first = await svc.encryptFile(file);
+    // Тот же файл + тот же key/nonce — сервер увидит идентичный blob.
+    final again = await svc.encryptFile(file, reuse: first.mediaKey);
+    expect(again.cipherBytes, equals(first.cipherBytes));
+    expect(again.mediaKey.key, first.mediaKey.key);
+    expect(again.mediaKey.nonce, first.mediaKey.nonce);
+    // И такой шифротекст по-прежнему расшифровывается.
+    expect(
+      await svc.decryptBytes(again.cipherBytes, again.mediaKey),
+      equals(data),
+    );
+  });
+
+  test('deriveBlobId — стабильный 64-hex id, уникальный по nonce', () {
+    final sha = 'a' * 64;
+    final id = deriveBlobId(sha, 'nonce-1');
+    expect(id.length, 64);
+    expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(id), isTrue);
+    expect(deriveBlobId(sha, 'nonce-1'), id);
+    expect(deriveBlobId(sha, 'nonce-2'), isNot(id));
+    expect(deriveBlobId('b' * 64, 'nonce-1'), isNot(id));
+  });
+
+  test('MediaUploadCache — LRU на 64 записи, вытесняет самую давнюю', () {
+    expect(MediaUploadCache().capacity, 64);
+
+    final cache = MediaUploadCache(capacity: 2);
+    CachedMediaUpload item(String id) => CachedMediaUpload(
+      blobId: id,
+      mediaKey: MediaKey(key: 'k$id', nonce: 'n$id'),
+      size: 1,
+    );
+
+    cache.put('a', item('a'));
+    cache.put('b', item('b'));
+    expect(cache.get('a'), isNotNull); // 'a' становится свежей
+    cache.put('c', item('c')); // вытесняется 'b', а не 'a'
+    expect(cache.get('a'), isNotNull);
+    expect(cache.get('b'), isNull);
+    expect(cache.length, 2);
+
+    cache.remove('a');
+    expect(cache.get('a'), isNull);
+    cache.clear();
+    expect(cache.length, 0);
+  });
+
   test('неверный ключ → расшифровка бросает ошибку', () async {
     final file = File('${tmp.path}/secret.bin');
     await file.writeAsBytes(Uint8List.fromList([9, 8, 7, 6]));
