@@ -225,7 +225,7 @@ void main() {
     }
   });
 
-  test('markKyberPreKeyUsed: true один раз, затем false', () async {
+  test('markKyberPreKeyUsed: новые тройки true, повтор тройки false', () async {
     final store = DbKyberPreKeyStore(db);
     final identity = await ensureSignalIdentity(db);
 
@@ -242,11 +242,21 @@ void main() {
     await store.storeKyberPreKey(99, record);
 
     final baseKey = PrivateKey.generate().getPublicKey();
+    // Новая тройка (kyber, signed, base) — PQXDH-соглашение принимается.
     expect(await store.markKyberPreKeyUsed(99, 22, baseKey), isTrue);
-    // Повторное использование запрещено (защита от replay).
+    // Last-resort: ключ НЕ выводится из эксплуатации, он и дальше отдаётся...
+    expect(await store.loadKyberPreKey(99), isNotNull);
+    // ...а защита от replay — повтор ТОЙ ЖЕ тройки (то же сообщение дважды).
     expect(await store.markKyberPreKeyUsed(99, 22, baseKey), isFalse);
-    // Несуществующий ключ — тоже false.
-    expect(await store.markKyberPreKeyUsed(12345, 22, baseKey), isFalse);
+    // Другой base key — другое соглашение (новый собеседник/новая сессия).
+    expect(
+      await store.markKyberPreKeyUsed(
+        99,
+        22,
+        PrivateKey.generate().getPublicKey(),
+      ),
+      isTrue,
+    );
   });
 
   test('TOFU: saveIdentity/isTrustedIdentity', () async {
@@ -258,12 +268,18 @@ void main() {
     final key2 = PrivateKey.generate().getPublicKey();
 
     // Нет ключа — доверяем (TOFU).
-    expect(await store.isTrustedIdentity(addr, key1, Direction.sending), isTrue);
+    expect(
+      await store.isTrustedIdentity(addr, key1, Direction.sending),
+      isTrue,
+    );
     expect(await store.getIdentity(addr), isNull);
 
     // Первое сохранение — новый ключ.
     expect(await store.saveIdentity(addr, key1), isTrue);
-    expect(await store.isTrustedIdentity(addr, key1, Direction.sending), isTrue);
+    expect(
+      await store.isTrustedIdentity(addr, key1, Direction.sending),
+      isTrue,
+    );
 
     // Другой ключ — не доверяем, saveIdentity сообщает об изменении.
     expect(

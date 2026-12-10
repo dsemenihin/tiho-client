@@ -3854,21 +3854,8 @@ class $SignalKyberPreKeysTable extends SignalKyberPreKeys
     type: DriftSqlType.blob,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _usedMeta = const VerificationMeta('used');
   @override
-  late final GeneratedColumn<bool> used = GeneratedColumn<bool>(
-    'used',
-    aliasedName,
-    false,
-    type: DriftSqlType.bool,
-    requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'CHECK ("used" IN (0, 1))',
-    ),
-    defaultValue: const Constant(false),
-  );
-  @override
-  List<GeneratedColumn> get $columns => [kyberPreKeyId, record, used];
+  List<GeneratedColumn> get $columns => [kyberPreKeyId, record];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -3898,12 +3885,6 @@ class $SignalKyberPreKeysTable extends SignalKyberPreKeys
     } else if (isInserting) {
       context.missing(_recordMeta);
     }
-    if (data.containsKey('used')) {
-      context.handle(
-        _usedMeta,
-        used.isAcceptableOrUnknown(data['used']!, _usedMeta),
-      );
-    }
     return context;
   }
 
@@ -3921,10 +3902,6 @@ class $SignalKyberPreKeysTable extends SignalKyberPreKeys
         DriftSqlType.blob,
         data['${effectivePrefix}record'],
       )!,
-      used: attachedDatabase.typeMapping.read(
-        DriftSqlType.bool,
-        data['${effectivePrefix}used'],
-      )!,
     );
   }
 
@@ -3938,18 +3915,12 @@ class SignalKyberPreKey extends DataClass
     implements Insertable<SignalKyberPreKey> {
   final int kyberPreKeyId;
   final Uint8List record;
-  final bool used;
-  const SignalKyberPreKey({
-    required this.kyberPreKeyId,
-    required this.record,
-    required this.used,
-  });
+  const SignalKyberPreKey({required this.kyberPreKeyId, required this.record});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['kyber_pre_key_id'] = Variable<int>(kyberPreKeyId);
     map['record'] = Variable<Uint8List>(record);
-    map['used'] = Variable<bool>(used);
     return map;
   }
 
@@ -3957,7 +3928,6 @@ class SignalKyberPreKey extends DataClass
     return SignalKyberPreKeysCompanion(
       kyberPreKeyId: Value(kyberPreKeyId),
       record: Value(record),
-      used: Value(used),
     );
   }
 
@@ -3969,7 +3939,6 @@ class SignalKyberPreKey extends DataClass
     return SignalKyberPreKey(
       kyberPreKeyId: serializer.fromJson<int>(json['kyberPreKeyId']),
       record: serializer.fromJson<Uint8List>(json['record']),
-      used: serializer.fromJson<bool>(json['used']),
     );
   }
   @override
@@ -3978,26 +3947,20 @@ class SignalKyberPreKey extends DataClass
     return <String, dynamic>{
       'kyberPreKeyId': serializer.toJson<int>(kyberPreKeyId),
       'record': serializer.toJson<Uint8List>(record),
-      'used': serializer.toJson<bool>(used),
     };
   }
 
-  SignalKyberPreKey copyWith({
-    int? kyberPreKeyId,
-    Uint8List? record,
-    bool? used,
-  }) => SignalKyberPreKey(
-    kyberPreKeyId: kyberPreKeyId ?? this.kyberPreKeyId,
-    record: record ?? this.record,
-    used: used ?? this.used,
-  );
+  SignalKyberPreKey copyWith({int? kyberPreKeyId, Uint8List? record}) =>
+      SignalKyberPreKey(
+        kyberPreKeyId: kyberPreKeyId ?? this.kyberPreKeyId,
+        record: record ?? this.record,
+      );
   SignalKyberPreKey copyWithCompanion(SignalKyberPreKeysCompanion data) {
     return SignalKyberPreKey(
       kyberPreKeyId: data.kyberPreKeyId.present
           ? data.kyberPreKeyId.value
           : this.kyberPreKeyId,
       record: data.record.present ? data.record.value : this.record,
-      used: data.used.present ? data.used.value : this.used,
     );
   }
 
@@ -4005,59 +3968,50 @@ class SignalKyberPreKey extends DataClass
   String toString() {
     return (StringBuffer('SignalKyberPreKey(')
           ..write('kyberPreKeyId: $kyberPreKeyId, ')
-          ..write('record: $record, ')
-          ..write('used: $used')
+          ..write('record: $record')
           ..write(')'))
         .toString();
   }
 
   @override
   int get hashCode =>
-      Object.hash(kyberPreKeyId, $driftBlobEquality.hash(record), used);
+      Object.hash(kyberPreKeyId, $driftBlobEquality.hash(record));
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is SignalKyberPreKey &&
           other.kyberPreKeyId == this.kyberPreKeyId &&
-          $driftBlobEquality.equals(other.record, this.record) &&
-          other.used == this.used);
+          $driftBlobEquality.equals(other.record, this.record));
 }
 
 class SignalKyberPreKeysCompanion extends UpdateCompanion<SignalKyberPreKey> {
   final Value<int> kyberPreKeyId;
   final Value<Uint8List> record;
-  final Value<bool> used;
   const SignalKyberPreKeysCompanion({
     this.kyberPreKeyId = const Value.absent(),
     this.record = const Value.absent(),
-    this.used = const Value.absent(),
   });
   SignalKyberPreKeysCompanion.insert({
     this.kyberPreKeyId = const Value.absent(),
     required Uint8List record,
-    this.used = const Value.absent(),
   }) : record = Value(record);
   static Insertable<SignalKyberPreKey> custom({
     Expression<int>? kyberPreKeyId,
     Expression<Uint8List>? record,
-    Expression<bool>? used,
   }) {
     return RawValuesInsertable({
       if (kyberPreKeyId != null) 'kyber_pre_key_id': kyberPreKeyId,
       if (record != null) 'record': record,
-      if (used != null) 'used': used,
     });
   }
 
   SignalKyberPreKeysCompanion copyWith({
     Value<int>? kyberPreKeyId,
     Value<Uint8List>? record,
-    Value<bool>? used,
   }) {
     return SignalKyberPreKeysCompanion(
       kyberPreKeyId: kyberPreKeyId ?? this.kyberPreKeyId,
       record: record ?? this.record,
-      used: used ?? this.used,
     );
   }
 
@@ -4070,9 +4024,6 @@ class SignalKyberPreKeysCompanion extends UpdateCompanion<SignalKyberPreKey> {
     if (record.present) {
       map['record'] = Variable<Uint8List>(record.value);
     }
-    if (used.present) {
-      map['used'] = Variable<bool>(used.value);
-    }
     return map;
   }
 
@@ -4080,8 +4031,299 @@ class SignalKyberPreKeysCompanion extends UpdateCompanion<SignalKyberPreKey> {
   String toString() {
     return (StringBuffer('SignalKyberPreKeysCompanion(')
           ..write('kyberPreKeyId: $kyberPreKeyId, ')
-          ..write('record: $record, ')
-          ..write('used: $used')
+          ..write('record: $record')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SignalKyberTriplesTable extends SignalKyberTriples
+    with TableInfo<$SignalKyberTriplesTable, SignalKyberTriple> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SignalKyberTriplesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _kyberPreKeyIdMeta = const VerificationMeta(
+    'kyberPreKeyId',
+  );
+  @override
+  late final GeneratedColumn<int> kyberPreKeyId = GeneratedColumn<int>(
+    'kyber_pre_key_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _signedPreKeyIdMeta = const VerificationMeta(
+    'signedPreKeyId',
+  );
+  @override
+  late final GeneratedColumn<int> signedPreKeyId = GeneratedColumn<int>(
+    'signed_pre_key_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _baseKeyMeta = const VerificationMeta(
+    'baseKey',
+  );
+  @override
+  late final GeneratedColumn<Uint8List> baseKey = GeneratedColumn<Uint8List>(
+    'base_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    kyberPreKeyId,
+    signedPreKeyId,
+    baseKey,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'signal_kyber_triples';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SignalKyberTriple> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('kyber_pre_key_id')) {
+      context.handle(
+        _kyberPreKeyIdMeta,
+        kyberPreKeyId.isAcceptableOrUnknown(
+          data['kyber_pre_key_id']!,
+          _kyberPreKeyIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_kyberPreKeyIdMeta);
+    }
+    if (data.containsKey('signed_pre_key_id')) {
+      context.handle(
+        _signedPreKeyIdMeta,
+        signedPreKeyId.isAcceptableOrUnknown(
+          data['signed_pre_key_id']!,
+          _signedPreKeyIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_signedPreKeyIdMeta);
+    }
+    if (data.containsKey('base_key')) {
+      context.handle(
+        _baseKeyMeta,
+        baseKey.isAcceptableOrUnknown(data['base_key']!, _baseKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_baseKeyMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {
+    kyberPreKeyId,
+    signedPreKeyId,
+    baseKey,
+  };
+  @override
+  SignalKyberTriple map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SignalKyberTriple(
+      kyberPreKeyId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}kyber_pre_key_id'],
+      )!,
+      signedPreKeyId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}signed_pre_key_id'],
+      )!,
+      baseKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}base_key'],
+      )!,
+    );
+  }
+
+  @override
+  $SignalKyberTriplesTable createAlias(String alias) {
+    return $SignalKyberTriplesTable(attachedDatabase, alias);
+  }
+}
+
+class SignalKyberTriple extends DataClass
+    implements Insertable<SignalKyberTriple> {
+  final int kyberPreKeyId;
+  final int signedPreKeyId;
+  final Uint8List baseKey;
+  const SignalKyberTriple({
+    required this.kyberPreKeyId,
+    required this.signedPreKeyId,
+    required this.baseKey,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['kyber_pre_key_id'] = Variable<int>(kyberPreKeyId);
+    map['signed_pre_key_id'] = Variable<int>(signedPreKeyId);
+    map['base_key'] = Variable<Uint8List>(baseKey);
+    return map;
+  }
+
+  SignalKyberTriplesCompanion toCompanion(bool nullToAbsent) {
+    return SignalKyberTriplesCompanion(
+      kyberPreKeyId: Value(kyberPreKeyId),
+      signedPreKeyId: Value(signedPreKeyId),
+      baseKey: Value(baseKey),
+    );
+  }
+
+  factory SignalKyberTriple.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SignalKyberTriple(
+      kyberPreKeyId: serializer.fromJson<int>(json['kyberPreKeyId']),
+      signedPreKeyId: serializer.fromJson<int>(json['signedPreKeyId']),
+      baseKey: serializer.fromJson<Uint8List>(json['baseKey']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'kyberPreKeyId': serializer.toJson<int>(kyberPreKeyId),
+      'signedPreKeyId': serializer.toJson<int>(signedPreKeyId),
+      'baseKey': serializer.toJson<Uint8List>(baseKey),
+    };
+  }
+
+  SignalKyberTriple copyWith({
+    int? kyberPreKeyId,
+    int? signedPreKeyId,
+    Uint8List? baseKey,
+  }) => SignalKyberTriple(
+    kyberPreKeyId: kyberPreKeyId ?? this.kyberPreKeyId,
+    signedPreKeyId: signedPreKeyId ?? this.signedPreKeyId,
+    baseKey: baseKey ?? this.baseKey,
+  );
+  SignalKyberTriple copyWithCompanion(SignalKyberTriplesCompanion data) {
+    return SignalKyberTriple(
+      kyberPreKeyId: data.kyberPreKeyId.present
+          ? data.kyberPreKeyId.value
+          : this.kyberPreKeyId,
+      signedPreKeyId: data.signedPreKeyId.present
+          ? data.signedPreKeyId.value
+          : this.signedPreKeyId,
+      baseKey: data.baseKey.present ? data.baseKey.value : this.baseKey,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalKyberTriple(')
+          ..write('kyberPreKeyId: $kyberPreKeyId, ')
+          ..write('signedPreKeyId: $signedPreKeyId, ')
+          ..write('baseKey: $baseKey')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    kyberPreKeyId,
+    signedPreKeyId,
+    $driftBlobEquality.hash(baseKey),
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SignalKyberTriple &&
+          other.kyberPreKeyId == this.kyberPreKeyId &&
+          other.signedPreKeyId == this.signedPreKeyId &&
+          $driftBlobEquality.equals(other.baseKey, this.baseKey));
+}
+
+class SignalKyberTriplesCompanion extends UpdateCompanion<SignalKyberTriple> {
+  final Value<int> kyberPreKeyId;
+  final Value<int> signedPreKeyId;
+  final Value<Uint8List> baseKey;
+  final Value<int> rowid;
+  const SignalKyberTriplesCompanion({
+    this.kyberPreKeyId = const Value.absent(),
+    this.signedPreKeyId = const Value.absent(),
+    this.baseKey = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SignalKyberTriplesCompanion.insert({
+    required int kyberPreKeyId,
+    required int signedPreKeyId,
+    required Uint8List baseKey,
+    this.rowid = const Value.absent(),
+  }) : kyberPreKeyId = Value(kyberPreKeyId),
+       signedPreKeyId = Value(signedPreKeyId),
+       baseKey = Value(baseKey);
+  static Insertable<SignalKyberTriple> custom({
+    Expression<int>? kyberPreKeyId,
+    Expression<int>? signedPreKeyId,
+    Expression<Uint8List>? baseKey,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (kyberPreKeyId != null) 'kyber_pre_key_id': kyberPreKeyId,
+      if (signedPreKeyId != null) 'signed_pre_key_id': signedPreKeyId,
+      if (baseKey != null) 'base_key': baseKey,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SignalKyberTriplesCompanion copyWith({
+    Value<int>? kyberPreKeyId,
+    Value<int>? signedPreKeyId,
+    Value<Uint8List>? baseKey,
+    Value<int>? rowid,
+  }) {
+    return SignalKyberTriplesCompanion(
+      kyberPreKeyId: kyberPreKeyId ?? this.kyberPreKeyId,
+      signedPreKeyId: signedPreKeyId ?? this.signedPreKeyId,
+      baseKey: baseKey ?? this.baseKey,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (kyberPreKeyId.present) {
+      map['kyber_pre_key_id'] = Variable<int>(kyberPreKeyId.value);
+    }
+    if (signedPreKeyId.present) {
+      map['signed_pre_key_id'] = Variable<int>(signedPreKeyId.value);
+    }
+    if (baseKey.present) {
+      map['base_key'] = Variable<Uint8List>(baseKey.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SignalKyberTriplesCompanion(')
+          ..write('kyberPreKeyId: $kyberPreKeyId, ')
+          ..write('signedPreKeyId: $signedPreKeyId, ')
+          ..write('baseKey: $baseKey, ')
+          ..write('rowid: $rowid')
           ..write(')'))
         .toString();
   }
@@ -4878,6 +5120,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $SignalSignedPreKeysTable(this);
   late final $SignalKyberPreKeysTable signalKyberPreKeys =
       $SignalKyberPreKeysTable(this);
+  late final $SignalKyberTriplesTable signalKyberTriples =
+      $SignalKyberTriplesTable(this);
   late final $SignalIdentitiesTable signalIdentities = $SignalIdentitiesTable(
     this,
   );
@@ -4903,6 +5147,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     signalPreKeys,
     signalSignedPreKeys,
     signalKyberPreKeys,
+    signalKyberTriples,
     signalIdentities,
     signalSenderKeys,
     signalSkdmCache,
@@ -7083,13 +7328,11 @@ typedef $$SignalKyberPreKeysTableCreateCompanionBuilder =
     SignalKyberPreKeysCompanion Function({
       Value<int> kyberPreKeyId,
       required Uint8List record,
-      Value<bool> used,
     });
 typedef $$SignalKyberPreKeysTableUpdateCompanionBuilder =
     SignalKyberPreKeysCompanion Function({
       Value<int> kyberPreKeyId,
       Value<Uint8List> record,
-      Value<bool> used,
     });
 
 class $$SignalKyberPreKeysTableFilterComposer
@@ -7108,11 +7351,6 @@ class $$SignalKyberPreKeysTableFilterComposer
 
   ColumnFilters<Uint8List> get record => $composableBuilder(
     column: $table.record,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<bool> get used => $composableBuilder(
-    column: $table.used,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -7135,11 +7373,6 @@ class $$SignalKyberPreKeysTableOrderingComposer
     column: $table.record,
     builder: (column) => ColumnOrderings(column),
   );
-
-  ColumnOrderings<bool> get used => $composableBuilder(
-    column: $table.used,
-    builder: (column) => ColumnOrderings(column),
-  );
 }
 
 class $$SignalKyberPreKeysTableAnnotationComposer
@@ -7158,9 +7391,6 @@ class $$SignalKyberPreKeysTableAnnotationComposer
 
   GeneratedColumn<Uint8List> get record =>
       $composableBuilder(column: $table.record, builder: (column) => column);
-
-  GeneratedColumn<bool> get used =>
-      $composableBuilder(column: $table.used, builder: (column) => column);
 }
 
 class $$SignalKyberPreKeysTableTableManager
@@ -7205,21 +7435,17 @@ class $$SignalKyberPreKeysTableTableManager
               ({
                 Value<int> kyberPreKeyId = const Value.absent(),
                 Value<Uint8List> record = const Value.absent(),
-                Value<bool> used = const Value.absent(),
               }) => SignalKyberPreKeysCompanion(
                 kyberPreKeyId: kyberPreKeyId,
                 record: record,
-                used: used,
               ),
           createCompanionCallback:
               ({
                 Value<int> kyberPreKeyId = const Value.absent(),
                 required Uint8List record,
-                Value<bool> used = const Value.absent(),
               }) => SignalKyberPreKeysCompanion.insert(
                 kyberPreKeyId: kyberPreKeyId,
                 record: record,
-                used: used,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -7259,6 +7485,196 @@ typedef $$SignalKyberPreKeysTableProcessedTableManager =
         >,
       ),
       SignalKyberPreKey,
+      PrefetchHooks Function()
+    >;
+typedef $$SignalKyberTriplesTableCreateCompanionBuilder =
+    SignalKyberTriplesCompanion Function({
+      required int kyberPreKeyId,
+      required int signedPreKeyId,
+      required Uint8List baseKey,
+      Value<int> rowid,
+    });
+typedef $$SignalKyberTriplesTableUpdateCompanionBuilder =
+    SignalKyberTriplesCompanion Function({
+      Value<int> kyberPreKeyId,
+      Value<int> signedPreKeyId,
+      Value<Uint8List> baseKey,
+      Value<int> rowid,
+    });
+
+class $$SignalKyberTriplesTableFilterComposer
+    extends Composer<_$AppDatabase, $SignalKyberTriplesTable> {
+  $$SignalKyberTriplesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get kyberPreKeyId => $composableBuilder(
+    column: $table.kyberPreKeyId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get signedPreKeyId => $composableBuilder(
+    column: $table.signedPreKeyId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get baseKey => $composableBuilder(
+    column: $table.baseKey,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SignalKyberTriplesTableOrderingComposer
+    extends Composer<_$AppDatabase, $SignalKyberTriplesTable> {
+  $$SignalKyberTriplesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get kyberPreKeyId => $composableBuilder(
+    column: $table.kyberPreKeyId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get signedPreKeyId => $composableBuilder(
+    column: $table.signedPreKeyId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get baseKey => $composableBuilder(
+    column: $table.baseKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SignalKyberTriplesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SignalKyberTriplesTable> {
+  $$SignalKyberTriplesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get kyberPreKeyId => $composableBuilder(
+    column: $table.kyberPreKeyId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get signedPreKeyId => $composableBuilder(
+    column: $table.signedPreKeyId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<Uint8List> get baseKey =>
+      $composableBuilder(column: $table.baseKey, builder: (column) => column);
+}
+
+class $$SignalKyberTriplesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SignalKyberTriplesTable,
+          SignalKyberTriple,
+          $$SignalKyberTriplesTableFilterComposer,
+          $$SignalKyberTriplesTableOrderingComposer,
+          $$SignalKyberTriplesTableAnnotationComposer,
+          $$SignalKyberTriplesTableCreateCompanionBuilder,
+          $$SignalKyberTriplesTableUpdateCompanionBuilder,
+          (
+            SignalKyberTriple,
+            BaseReferences<
+              _$AppDatabase,
+              $SignalKyberTriplesTable,
+              SignalKyberTriple
+            >,
+          ),
+          SignalKyberTriple,
+          PrefetchHooks Function()
+        > {
+  $$SignalKyberTriplesTableTableManager(
+    _$AppDatabase db,
+    $SignalKyberTriplesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SignalKyberTriplesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SignalKyberTriplesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SignalKyberTriplesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> kyberPreKeyId = const Value.absent(),
+                Value<int> signedPreKeyId = const Value.absent(),
+                Value<Uint8List> baseKey = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SignalKyberTriplesCompanion(
+                kyberPreKeyId: kyberPreKeyId,
+                signedPreKeyId: signedPreKeyId,
+                baseKey: baseKey,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required int kyberPreKeyId,
+                required int signedPreKeyId,
+                required Uint8List baseKey,
+                Value<int> rowid = const Value.absent(),
+              }) => SignalKyberTriplesCompanion.insert(
+                kyberPreKeyId: kyberPreKeyId,
+                signedPreKeyId: signedPreKeyId,
+                baseKey: baseKey,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SignalKyberTriplesTable, SignalKyberTriple>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $SignalKyberTriplesTable,
+                    SignalKyberTriple
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SignalKyberTriplesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SignalKyberTriplesTable,
+      SignalKyberTriple,
+      $$SignalKyberTriplesTableFilterComposer,
+      $$SignalKyberTriplesTableOrderingComposer,
+      $$SignalKyberTriplesTableAnnotationComposer,
+      $$SignalKyberTriplesTableCreateCompanionBuilder,
+      $$SignalKyberTriplesTableUpdateCompanionBuilder,
+      (
+        SignalKyberTriple,
+        BaseReferences<
+          _$AppDatabase,
+          $SignalKyberTriplesTable,
+          SignalKyberTriple
+        >,
+      ),
+      SignalKyberTriple,
       PrefetchHooks Function()
     >;
 typedef $$SignalIdentitiesTableCreateCompanionBuilder =
@@ -7814,6 +8230,8 @@ class $AppDatabaseManager {
       $$SignalSignedPreKeysTableTableManager(_db, _db.signalSignedPreKeys);
   $$SignalKyberPreKeysTableTableManager get signalKyberPreKeys =>
       $$SignalKyberPreKeysTableTableManager(_db, _db.signalKyberPreKeys);
+  $$SignalKyberTriplesTableTableManager get signalKyberTriples =>
+      $$SignalKyberTriplesTableTableManager(_db, _db.signalKyberTriples);
   $$SignalIdentitiesTableTableManager get signalIdentities =>
       $$SignalIdentitiesTableTableManager(_db, _db.signalIdentities);
   $$SignalSenderKeysTableTableManager get signalSenderKeys =>

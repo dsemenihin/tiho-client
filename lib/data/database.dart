@@ -146,14 +146,34 @@ class SignalSignedPreKeys extends Table {
   Set<Column> get primaryKey => {signedPreKeyId};
 }
 
-/// Kyber (PQXDH) pre-keys. `used` — защита от повторного использования.
+/// Kyber (PQXDH) pre-keys.
+///
+/// Признака «ключ использован» нет: ключ переиспользуется (last-resort, как
+/// в libsignal при исчерпании одноразовых), а защита от replay живёт в
+/// [SignalKyberTriples] — учёте троек `(kyber, signed, base)`.
 class SignalKyberPreKeys extends Table {
   IntColumn get kyberPreKeyId => integer()();
   BlobColumn get record => blob()();
-  BoolColumn get used => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {kyberPreKeyId};
+}
+
+/// Израсходованные PQXDH-соглашения (last-resort Kyber).
+///
+/// Kyber pre-key из bundle переиспользуется (как last-resort у libsignal),
+/// поэтому защита от повторной обработки того же PreKey-сообщения — учёт
+/// троек `(kyberPreKeyId, signedPreKeyId, baseKey)`. Это заменяет пометку
+/// «ключ использован» в [SignalKyberPreKeys]: она ломала второй X3DH при
+/// статичном bundle с сервера.
+class SignalKyberTriples extends Table {
+  IntColumn get kyberPreKeyId => integer()();
+  IntColumn get signedPreKeyId => integer()();
+  // Identity-ключ инициатора (baseKey) — сырые байты PublicKey.
+  BlobColumn get baseKey => blob()();
+
+  @override
+  Set<Column> get primaryKey => {kyberPreKeyId, signedPreKeyId, baseKey};
 }
 
 /// Публичные identity-ключи собеседников (TOFU).
@@ -204,6 +224,7 @@ class SignalSkdmCache extends Table {
     SignalPreKeys,
     SignalSignedPreKeys,
     SignalKyberPreKeys,
+    SignalKyberTriples,
     SignalIdentities,
     SignalSenderKeys,
     SignalSkdmCache,
@@ -217,8 +238,10 @@ class AppDatabase extends _$AppDatabase {
 
   final String clientId;
 
+  // При смене схемы база пересоздаётся (destructiveFallback): локальные данные
+  // не бережём — пользователь просто логинится заново (см. PROJECT_PROTOCOLS).
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 11;
 
   @override
   MigrationStrategy get migration => destructiveFallback;
@@ -349,9 +372,21 @@ class AppDatabase extends _$AppDatabase {
   /// Используется при получении SKDM: после сохранения sender key мы
   /// повторно пытаемся расшифровать ранее нерасшифрованные сообщения
   /// этого отправителя. [from] — фильтр по отправителю (null — все).
-  Future<List<Message>> pendingKeyMessages(String chatId, {String? from}) {
+  ///
+  /// [includeSignalError] добавляет уже помеченные как окончательно
+  /// нерасшифрованные (`signal_error`): в группе причина могла быть не в
+  /// потерянных ключах отправителя, а в сбое детекции/сессии, и пришедший
+  /// SKDM даёт шанс прочитать их (см. _retryPendingKey в auth_provider).
+  Future<List<Message>> pendingKeyMessages(
+    String chatId, {
+    String? from,
+    bool includeSignalError = false,
+  }) {
+    final encs = includeSignalError
+        ? const ['pending_key', 'signal_error']
+        : const ['pending_key'];
     final q = select(messages)
-      ..where((t) => t.chatId.equals(chatId) & t.enc.equals('pending_key'));
+      ..where((t) => t.chatId.equals(chatId) & t.enc.isIn(encs));
     if (from != null) {
       q.where((t) => t.from.equals(from));
     }
@@ -368,12 +403,21 @@ class AppDatabase extends _$AppDatabase {
   /// SKDM только засоряют лог и UI. Историю НЕ удаляем — пользователь
   /// увидит «не удалось прочитать».
   ///
+  /// [includeGroups] — трогать ли сообщения групповых чатов (`grp:*`).
+  /// По умолчанию НЕТ: в группе кадр восстановим — sender key придёт позже
+  /// вместе с SKDM, и `_retryPendingKey` его прочитает. Отметка «потеряно»
+  /// убивает сообщение навсегда (именно так терялось ПЕРВОЕ сообщение у
+  /// участника с чистой БД, когда собеседник присылал `key_request`).
+  /// Включаем только для собеседника без персистентности (бот `deepseek`).
+  ///
   /// Возвращает число затронутых сообщений.
-  Future<int> markPendingKeyAsLost(String from) {
-    return (update(messages)..where(
-          (t) => t.from.equals(from) & t.enc.equals('pending_key'),
-        ))
-        .write(const MessagesCompanion(enc: Value('signal_error')));
+  Future<int> markPendingKeyAsLost(String from, {bool includeGroups = false}) {
+    final query = update(messages)
+      ..where((t) => t.from.equals(from) & t.enc.equals('pending_key'));
+    if (!includeGroups) {
+      query.where((t) => t.chatId.like('grp:%').not());
+    }
+    return query.write(const MessagesCompanion(enc: Value('signal_error')));
   }
 
   /// Заменяет payload сообщения на расшифрованный открытый текст и
@@ -382,17 +426,12 @@ class AppDatabase extends _$AppDatabase {
   /// Нужно для повторной расшифровки «поздних» групповых сообщений после
   /// получения SKDM: сообщение уже лежит в БД с сырым payload и
   /// enc='pending_key', теперь мы его расшифровали.
-  Future<void> updateMessageDecrypted(
-    String chatId,
-    int seq,
-    String payload,
-  ) {
-    return (update(messages)
-          ..where((t) => t.chatId.equals(chatId) & t.seq.equals(seq)))
-        .write(MessagesCompanion(
-          payload: Value(payload),
-          enc: const Value('signal'),
-        ));
+  Future<void> updateMessageDecrypted(String chatId, int seq, String payload) {
+    return (update(
+      messages,
+    )..where((t) => t.chatId.equals(chatId) & t.seq.equals(seq))).write(
+      MessagesCompanion(payload: Value(payload), enc: const Value('signal')),
+    );
   }
 
   Future<void> updateMessageStatusByClientMsgId(
@@ -566,10 +605,10 @@ class AppDatabase extends _$AppDatabase {
     required int upTo,
     int readTs = 0,
   }) async {
-    final cur = await (select(readHwm)..where(
-          (t) => t.chatId.equals(chatId) & t.reader.equals(reader),
-        ))
-        .getSingleOrNull();
+    final cur =
+        await (select(readHwm)
+              ..where((t) => t.chatId.equals(chatId) & t.reader.equals(reader)))
+            .getSingleOrNull();
     // Локальное значение не хуже серверного — ничего не меняем.
     if (cur != null && cur.upTo >= upTo) return;
     await into(readHwm).insertOnConflictUpdate(
@@ -581,7 +620,6 @@ class AppDatabase extends _$AppDatabase {
       ),
     );
   }
-
 
   Stream<List<ReadHwmData>> watchReadHwm(String chatId) {
     return (select(readHwm)..where((t) => t.chatId.equals(chatId))).watch();
@@ -718,9 +756,9 @@ class AppDatabase extends _$AppDatabase {
 
   /// Возвращает сохранённый SKDM для группы (или null).
   Future<Uint8List?> getCachedSkdm(String distributionId) async {
-    final row = await (select(signalSkdmCache)
-          ..where((t) => t.distributionId.equals(distributionId)))
-        .getSingleOrNull();
+    final row = await (select(
+      signalSkdmCache,
+    )..where((t) => t.distributionId.equals(distributionId))).getSingleOrNull();
     return row == null ? null : Uint8List.fromList(row.skdm);
   }
 
@@ -734,13 +772,40 @@ class AppDatabase extends _$AppDatabase {
       );
 
   /// Удаляет кэш SKDM (при сбросе/ротации sender key).
-  Future<void> deleteCachedSkdm(String distributionId) =>
-      (delete(signalSkdmCache)
-            ..where((t) => t.distributionId.equals(distributionId)))
-          .go();
+  Future<void> deleteCachedSkdm(String distributionId) => (delete(
+    signalSkdmCache,
+  )..where((t) => t.distributionId.equals(distributionId))).go();
 
   /// Удаляет ВЕСЬ кэш SKDM (при сбросе всех sender keys по key_request).
   Future<void> deleteAllCachedSkdm() => delete(signalSkdmCache).go();
+
+  // ---------- Last-resort Kyber pre-key ----------
+
+  /// Регистрирует тройку `(kyber pre-key, signed pre-key, base key)`.
+  ///
+  /// Kyber pre-key из bundle переиспользуется (last-resort), поэтому
+  /// единственная защита от повторной обработки того же PreKey-сообщения —
+  /// учёт троек: она и есть «replay check» libsignal
+  /// (`KyberPreKeyStore.markKyberPreKeyUsed`).
+  ///
+  /// Возвращает true, если тройка встретилась впервые (соглашение новое).
+  Future<bool> registerKyberTriple({
+    required int kyberPreKeyId,
+    required int signedPreKeyId,
+    required Uint8List baseKey,
+  }) async {
+    // insertReturningOrNull возвращает null, если insertOrIgnore ничего не
+    // вставил (тройка уже есть) — это и есть признак replay.
+    final row = await into(signalKyberTriples).insertReturningOrNull(
+      SignalKyberTriplesCompanion.insert(
+        kyberPreKeyId: kyberPreKeyId,
+        signedPreKeyId: signedPreKeyId,
+        baseKey: baseKey,
+      ),
+      mode: InsertMode.insertOrIgnore,
+    );
+    return row != null;
+  }
 }
 
 LazyDatabase _openConnection(String clientId) {

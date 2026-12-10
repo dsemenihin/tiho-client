@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:drift/native.dart';
@@ -55,6 +56,78 @@ void main() {
     expect(b1.kyberPreKeyId(), b2.kyberPreKeyId());
   });
 
+  test('bundle без одноразового EC pre-key, kyber — last-resort', () async {
+    final first = await bob.buildPreKeyBundle();
+    final kyberId = first.kyberPreKeyId();
+    final kyberStore = DbKyberPreKeyStore(bobDb);
+
+    // Одноразовый EC pre-key не публикуется: сервер отдаёт bundle статичным
+    // blob'ом (не «выдаёт» ключи по одному), поэтому расход ключа ломал
+    // следующий PreKey-кадр (SKDM соседу, повтор после key_request).
+    expect(first.preKeyId(), isNull);
+    expect(first.preKeyPublic(), isNull);
+
+    final baseKey = PrivateKey.generate().getPublicKey();
+    expect(
+      await kyberStore.markKyberPreKeyUsed(
+        kyberId,
+        first.signedPreKeyId(),
+        baseKey,
+      ),
+      isTrue,
+      reason: 'новое PQXDH-соглашение должно приниматься',
+    );
+
+    // Last-resort: ключ остаётся в сторе и попадает в следующий bundle.
+    expect(await kyberStore.loadKyberPreKey(kyberId), isNotNull);
+    final second = await bob.buildPreKeyBundle();
+    expect(second.kyberPreKeyId(), kyberId);
+
+    // Повтор той же тройки — replay того же PreKey-сообщения: отказ.
+    expect(
+      await kyberStore.markKyberPreKeyUsed(
+        kyberId,
+        first.signedPreKeyId(),
+        baseKey,
+      ),
+      isFalse,
+    );
+  });
+
+  test('один bundle выдерживает несколько PreKey-соглашений подряд', () async {
+    // «Шторм» вживую: сервер отдаёт один и тот же blob, а собеседник сбрасывает
+    // сессию (key_request) и присылает PreKey-кадр заново. С одноразовыми
+    // ключами второй такой кадр расшифровать было нечем.
+    final bundle = await bob.buildPreKeyBundle();
+
+    final p1 = await alice.encryptToPayload(
+      bobAddr,
+      bytes('раз'),
+      remoteBundle: bundle,
+    );
+    expect(base64Decode(p1).first, 0x03);
+    expect(await bob.decryptFromPayload(aliceAddr, p1), bytes('раз'));
+
+    // Второй X3DH по ТОМУ ЖЕ bundle: Алиса «потеряла» сессию.
+    await alice.deleteSession(bobAddr);
+    final p2 = await alice.encryptToPayload(
+      bobAddr,
+      bytes('два'),
+      remoteBundle: bundle,
+    );
+    expect(await bob.decryptFromPayload(aliceAddr, p2), bytes('два'));
+
+    // Третий — после потери сессии уже у Боба (переустановка собеседника).
+    await alice.deleteSession(bobAddr);
+    await bob.deleteSession(aliceAddr);
+    final p3 = await alice.encryptToPayload(
+      bobAddr,
+      bytes('три'),
+      remoteBundle: bundle,
+    );
+    expect(await bob.decryptFromPayload(aliceAddr, p3), bytes('три'));
+  });
+
   test('первое сообщение — pre-key, ответ — обычное Signal', () async {
     final bobBundle = await bob.buildPreKeyBundle();
 
@@ -69,11 +142,7 @@ void main() {
     expect(await alice.hasSession(bobAddr), isTrue);
 
     // Боб расшифровывает pre-key сообщение.
-    final decrypted = await bob.decrypt(
-      aliceAddr,
-      first.bytes,
-      isPreKey: true,
-    );
+    final decrypted = await bob.decrypt(aliceAddr, first.bytes, isPreKey: true);
     expect(decrypted, bytes('привет, Боб!'));
 
     // Ответ Боба — обычное Signal-сообщение (сессия уже есть).
@@ -303,6 +372,205 @@ void main() {
     expect(await bob.groupDecrypt(aliceAddr, groupId, c2), bytes('после Боба'));
   });
 
+  test('смена identity: принятие ключа разблокирует SKDM и группу', () async {
+    const groupId = 'grp:alice,bob,carol';
+    // В реальном флоу SKDM кладётся в payload как base64, зашифрованный 1:1
+    // (`encryptToPayload`) — повторяем это, чтобы тест шёл тем же путём.
+    Uint8List skdmPlain(List<int> skdm) =>
+        Uint8List.fromList(utf8.encode(base64Encode(skdm)));
+
+    // 1. Алиса «до переустановки»: Боб запоминает её identity key, успешно
+    //    расшифровав первое 1:1-сообщение.
+    final skdm1 = await alice.createSkdm(groupId);
+    final p1 = await alice.encryptToPayload(
+      bobAddr,
+      skdmPlain(skdm1),
+      remoteBundle: await bob.buildPreKeyBundle(),
+    );
+    await bob.decryptFromPayload(aliceAddr, p1);
+
+    // 2. Алиса переустановила приложение: свежая БД → новая identity.
+    final aliceNewDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(aliceNewDb.close);
+    final aliceNew = SignalService(db: aliceNewDb, localAddress: aliceAddr);
+    final skdm2 = await aliceNew.createSkdm(groupId);
+    final p2 = await aliceNew.encryptToPayload(
+      bobAddr,
+      skdmPlain(skdm2),
+      remoteBundle: await bob.buildPreKeyBundle(),
+    );
+
+    // 3. SKDM по новой identity — TOFU отказывает (ключ не совпал).
+    await expectLater(
+      bob.decryptFromPayload(aliceAddr, p2),
+      throwsA(isA<UntrustedIdentityError>()),
+    );
+
+    // 4. Гибрид-TOFU: новый ключ принят (баннер показывает провайдер),
+    //    старая сессия сброшена — иначе новый ratchet несовместим.
+    final newIdentity = await aliceNew.ensureIdentity();
+    await bob.trustIdentity(
+      aliceAddr,
+      PublicKey.deserialize(bytes: newIdentity.publicKey),
+    );
+    expect(await bob.hasSession(aliceAddr), isFalse);
+
+    // 5. Как _handleKeyRequest: Алиса сбрасывает сессию с Бобом и пересылает
+    //    SKDM свежим PreKey-сообщением (0x03) по новому bundle Боба.
+    await aliceNew.deleteSession(bobAddr);
+    final p3 = await aliceNew.encryptToPayload(
+      bobAddr,
+      skdmPlain(skdm2),
+      remoteBundle: await bob.buildPreKeyBundle(),
+    );
+    expect(base64Decode(p3).first, 0x03);
+    final plain = await bob.decryptFromPayload(aliceAddr, p3);
+    await bob.processSkdm(aliceAddr, groupId, base64Decode(utf8.decode(plain)));
+
+    // 6. Группа снова работает: сообщение Алисы расшифровывается.
+    final cipher = await aliceNew.groupEncrypt(groupId, bytes('после сброса'));
+    expect(
+      await bob.groupDecrypt(aliceAddr, groupId, cipher),
+      bytes('после сброса'),
+    );
+  });
+
+  // Живой сценарий «Алиса переустановила клиент»: у Кэрол записан её СТАРЫЙ
+  // identity key. Шифрование SKDM к новой Алисе падало UntrustedIdentityError,
+  // кадр не уходил вообще, и клиенты бесконечно обменивались key_request
+  // (`SKDM no keys`). Гибрид-TOFU принимает новый ключ — SKDM доезжает.
+  test(
+    'SKDM после переустановки человека: untrusted → принятие → 0x03',
+    () async {
+      const groupId = 'grp:alice,carol';
+      Uint8List skdmPlain(List<int> skdm) =>
+          Uint8List.fromList(utf8.encode(base64Encode(skdm)));
+      final carolAddr = ProtocolAddress(name: 'carol', deviceId: 1);
+
+      final carolDb = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(carolDb.close);
+      final carol = SignalService(db: carolDb, localAddress: carolAddr);
+
+      // 1. Исходная сессия: Кэрол читает SKDM от Алисы и запоминает её ключ.
+      final skdmOld = await alice.createSkdm(groupId);
+      final p1 = await alice.encryptToPayload(
+        carolAddr,
+        skdmPlain(skdmOld),
+        remoteBundle: await carol.buildPreKeyBundle(),
+      );
+      await carol.decryptFromPayload(aliceAddr, p1);
+      expect(await carol.hasSession(aliceAddr), isTrue);
+
+      // 2. Алиса переустановила приложение: новая БД → новая identity.
+      final aliceNewDb = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(aliceNewDb.close);
+      final aliceNew = SignalService(db: aliceNewDb, localAddress: aliceAddr);
+      final freshBundle = await aliceNew.buildPreKeyBundle();
+      // Собственный SKDM Кэрол: именно его она будет рассылать как 0x03.
+      final carolSkdm = await carol.createSkdm(groupId);
+
+      // 3. Кэрол сбросила сессию (key_request) и шифрует SKDM по свежему
+      //    bundle Алисы — у неё записан СТАРЫЙ ключ, libsignal отказывает.
+      await carol.deleteSession(aliceAddr);
+      await expectLater(
+        carol.encryptToPayload(
+          aliceAddr,
+          skdmPlain(carolSkdm),
+          remoteBundle: freshBundle,
+        ),
+        throwsA(isA<UntrustedIdentityError>()),
+        reason: 'без авто-принятия ключа SKDM не уходит вообще',
+      );
+
+      // 4. Гибрид-TOFU (в проде acceptNewIdentity + баннер): принимаем ключ.
+      final newIdentity = await aliceNew.ensureIdentity();
+      await carol.trustIdentity(
+        aliceAddr,
+        PublicKey.deserialize(bytes: newIdentity.publicKey),
+      );
+
+      // 5. SKDM Кэрол уходит PreKey-сообщением (0x03) и читается Алисой.
+      final p2 = await carol.encryptToPayload(
+        aliceAddr,
+        skdmPlain(carolSkdm),
+        remoteBundle: freshBundle,
+      );
+      expect(base64Decode(p2).first, 0x03);
+      final plain = await aliceNew.decryptFromPayload(carolAddr, p2);
+      await aliceNew.processSkdm(
+        carolAddr,
+        groupId,
+        base64Decode(utf8.decode(plain)),
+      );
+
+      // 6. Групповое сообщение Кэрол расшифровывается новой Алисой.
+      final c = await carol.groupEncrypt(groupId, bytes('от Кэрол'));
+      expect(
+        await aliceNew.groupDecrypt(carolAddr, groupId, c),
+        bytes('от Кэрол'),
+      );
+    },
+  );
+  // Сценарий «Чарли заходит позже»: Алиса разослала SKDM, когда Чарли был
+  // офлайн (кадр лежит в его персональной очереди на сервере). Чарли успел
+  // очистить БД → копия из очереди не расшифровывается. По `key_request`
+  // Алиса пересылает ТОТ ЖЕ закэшированный SKDM (counter=0) новым
+  // PreKey-сообщением, и «Первое сообщение» перестаёт быть мёртвым.
+  test('офлайн-участник после очистки БД читает ПЕРВОЕ сообщение', () async {
+    const groupId = 'grp:alice,bob,carol';
+    Uint8List skdmPlain(List<int> skdm) =>
+        Uint8List.fromList(utf8.encode(base64Encode(skdm)));
+
+    final carolAddr = ProtocolAddress(name: 'carol', deviceId: 1);
+
+    // Алиса создаёт свой sender key и пишет «Первое сообщение»; Чарли офлайн
+    // (его копия SKDM ждёт в персональной очереди сервера).
+    final skdm = await alice.createSkdm(groupId);
+    final first = await alice.groupEncrypt(groupId, bytes('Первое сообщение'));
+
+    // Чарли очистил БД и зашёл позже: новая identity, sender key от Алисы
+    // нет — сообщение остаётся pending_key («Ожидание ключа»).
+    final carolDb = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(carolDb.close);
+    final carol = SignalService(db: carolDb, localAddress: carolAddr);
+    await carol.ensureIdentity();
+    await expectLater(
+      carol.groupDecrypt(aliceAddr, groupId, first),
+      throwsA(isA<LibSignalException>()),
+    );
+
+    // Чарли публикует свежий bundle и просит ключи (key_request). Алиса
+    // сбрасывает сессию и пересылает тот же закэшированный SKDM (counter=0)
+    // новым PreKey-сообщением (0x03).
+    await alice.deleteSession(carolAddr);
+    final resend = await alice.encryptToPayload(
+      carolAddr,
+      skdmPlain(skdm),
+      remoteBundle: await carol.buildPreKeyBundle(),
+    );
+    expect(base64Decode(resend).first, 0x03);
+
+    final plain = await carol.decryptFromPayload(aliceAddr, resend);
+    await carol.processSkdm(
+      aliceAddr,
+      groupId,
+      base64Decode(utf8.decode(plain)),
+    );
+
+    // Главное: не только новые сообщения, но и «Первое» (накопленное
+    // pending_key) теперь расшифровывается.
+    expect(
+      await carol.groupDecrypt(aliceAddr, groupId, first),
+      bytes('Первое сообщение'),
+    );
+
+    final second = await alice.groupEncrypt(groupId, bytes('Второе'));
+    expect(
+      await carol.groupDecrypt(aliceAddr, groupId, second),
+      bytes('Второе'),
+    );
+  });
+
   test('группа: resetSenderKey инвалидирует кэш SKDM', () async {
     const groupId = 'grp:alice,bob,carol';
 
@@ -320,28 +588,30 @@ void main() {
 
   // ---------- Детерминизм bundle и сохранение старых ключей ----------
 
-  test('bundle публикуется с тем же signedPreKeyId, что хранится в БД',
-      () async {
-    // Собираем bundle — он создаёт и сохраняет signed pre-key.
-    final bundle = await bob.buildPreKeyBundle();
-    final store = DbSignedPreKeyStore(bobDb);
+  test(
+    'bundle публикуется с тем же signedPreKeyId, что хранится в БД',
+    () async {
+      // Собираем bundle — он создаёт и сохраняет signed pre-key.
+      final bundle = await bob.buildPreKeyBundle();
+      final store = DbSignedPreKeyStore(bobDb);
 
-    // Опубликованный signedPreKeyId должен реально существовать в БД.
-    expect(
-      await store.containsSignedPreKey(bundle.signedPreKeyId()),
-      isTrue,
-      reason: 'bundle ссылается на signed pre-key, которого нет в БД',
-    );
+      // Опубликованный signedPreKeyId должен реально существовать в БД.
+      expect(
+        await store.containsSignedPreKey(bundle.signedPreKeyId()),
+        isTrue,
+        reason: 'bundle ссылается на signed pre-key, которого нет в БД',
+      );
 
-    // И это должен быть максимальный (последний созданный) id — детерминизм.
-    final ids = await store.getAllSignedPreKeyIds();
-    final maxId = ids.reduce((a, b) => a > b ? a : b);
-    expect(bundle.signedPreKeyId(), maxId);
+      // И это должен быть максимальный (последний созданный) id — детерминизм.
+      final ids = await store.getAllSignedPreKeyIds();
+      final maxId = ids.reduce((a, b) => a > b ? a : b);
+      expect(bundle.signedPreKeyId(), maxId);
 
-    // Повторная сборка bundle не меняет signedPreKeyId (стабильность).
-    final bundle2 = await bob.buildPreKeyBundle();
-    expect(bundle2.signedPreKeyId(), bundle.signedPreKeyId());
-  });
+      // Повторная сборка bundle не меняет signedPreKeyId (стабильность).
+      final bundle2 = await bob.buildPreKeyBundle();
+      expect(bundle2.signedPreKeyId(), bundle.signedPreKeyId());
+    },
+  );
 
   test('старый signed pre-key не удаляется при ротации', () async {
     // Первый bundle — фиксируем исходный signed pre-key.
@@ -380,11 +650,7 @@ void main() {
       remoteBundle: bundle1,
     );
     expect(first.isPreKey, isTrue);
-    final decrypted = await bob.decrypt(
-      aliceAddr,
-      first.bytes,
-      isPreKey: true,
-    );
+    final decrypted = await bob.decrypt(aliceAddr, first.bytes, isPreKey: true);
     expect(decrypted, bytes('по старому bundle'));
   });
 }

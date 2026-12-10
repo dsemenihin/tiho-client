@@ -61,16 +61,16 @@ class DbSessionStore implements SessionStore {
   @override
   Future<void> deleteAllSessions(String name) async {
     // Адреса хранятся как 'name:deviceId' — ищем по префиксу 'name:'.
-    await (_db.delete(_db.signalSessions)
-          ..where((t) => t.address.like('$name:%')))
-        .go();
+    await (_db.delete(
+      _db.signalSessions,
+    )..where((t) => t.address.like('$name:%'))).go();
   }
 
   @override
   Future<List<int>> getSubDeviceSessions(String name) async {
-    final rows = await (_db.select(_db.signalSessions)
-          ..where((t) => t.address.like('$name:%')))
-        .get();
+    final rows = await (_db.select(
+      _db.signalSessions,
+    )..where((t) => t.address.like('$name:%'))).get();
     final prefix = '$name:';
     return rows
         .map((r) => int.tryParse(r.address.substring(prefix.length)))
@@ -137,11 +137,9 @@ class DbIdentityKeyStore implements IdentityKeyStore {
     // Сравниваем материал ключа (FRB-типы сравниваются по ссылке).
     final existing = PublicKey.deserialize(bytes: row.identityKey);
     if (!existing.equals(other: identityKey)) {
-      await (_db.update(
-        _db.signalIdentities,
-      )..where((t) => t.address.equals(key))).write(
-        SignalIdentitiesCompanion(identityKey: Value(newBytes)),
-      );
+      await (_db.update(_db.signalIdentities)
+            ..where((t) => t.address.equals(key)))
+          .write(SignalIdentitiesCompanion(identityKey: Value(newBytes)));
       return true; // ключ изменился
     }
     return false; // тот же ключ
@@ -288,6 +286,13 @@ class DbKyberPreKeyStore implements KyberPreKeyStore {
       _db.signalKyberPreKeys,
     )..where((t) => t.kyberPreKeyId.equals(kyberPreKeyId))).getSingleOrNull();
     if (row == null) return null;
+    // Ключ отдаём ВСЕГДА, даже если он уже участвовал в PQXDH: это
+    // last-resort режим (как у libsignal, когда одноразовые ключи кончились).
+    // Сервер хранит bundle как статичный blob и не «выдаёт» ключи по одному,
+    // поэтому одноразовость приводила к тому, что второй PreKey-кадр
+    // (SKDM у соседа, новое устройство) расшифровать было НЕЧЕМ, пока мы не
+    // переопубликуем bundle — а переопубликация троттлится. Защита от
+    // повтора того же сообщения живёт в markKyberPreKeyUsed (тройки).
     return KyberPreKeyRecord.deserialize(bytes: row.record);
   }
 
@@ -314,24 +319,25 @@ class DbKyberPreKeyStore implements KyberPreKeyStore {
     return row != null;
   }
 
-  /// Помечает ключ использованным. Возвращает true ТОЛЬКО после durable-записи
-  /// (SQLCipher с synchronous=FULL). Повторное использование → false.
+  /// Отмечает PQXDH-соглашение `(kyber, signed, base)` как израсходованное.
+  ///
+  /// Ключ НЕ выводится из эксплуатации (last-resort): libsignal может
+  /// переиспользовать его для новых собеседников. Возвращаем true только для
+  /// НОВОЙ тройки; повтор той же тройки = replay того же PreKey-сообщения —
+  /// false, и libsignal откажет в расшифровке (`invalidMessage`), ничего не
+  /// записав. Запись durable: SQLite фиксирует INSERT до возврата (SQLCipher,
+  /// synchronous=FULL).
   @override
   Future<bool> markKyberPreKeyUsed(
     int kyberPreKeyId,
     int signedPreKeyId,
     PublicKey baseKey,
-  ) async {
-    final row = await (_db.select(
-      _db.signalKyberPreKeys,
-    )..where((t) => t.kyberPreKeyId.equals(kyberPreKeyId))).getSingleOrNull();
-    // Ключа нет или уже использован — отказываем (защита от replay).
-    if (row == null || row.used) return false;
-
-    await (_db.update(_db.signalKyberPreKeys)
-          ..where((t) => t.kyberPreKeyId.equals(kyberPreKeyId)))
-        .write(const SignalKyberPreKeysCompanion(used: Value(true)));
-    return true;
+  ) {
+    return _db.registerKyberTriple(
+      kyberPreKeyId: kyberPreKeyId,
+      signedPreKeyId: signedPreKeyId,
+      baseKey: Uint8List.fromList(baseKey.serialize()),
+    );
   }
 
   @override
@@ -358,15 +364,16 @@ class DbSenderKeyStore implements SenderKeyStore {
 
   @override
   Future<Uint8List?> loadSenderKey(SenderKeyName senderKeyName) async {
-    final row = await (_db.select(_db.signalSenderKeys)..where(
-          (t) =>
-              t.sender.equals(senderKeyName.sender.name()) &
-              t.deviceId.equals(senderKeyName.sender.deviceId()) &
-              t.distributionId.equals(
-                canonicalDistributionId(senderKeyName.distributionId),
-              ),
-        ))
-        .getSingleOrNull();
+    final row =
+        await (_db.select(_db.signalSenderKeys)..where(
+              (t) =>
+                  t.sender.equals(senderKeyName.sender.name()) &
+                  t.deviceId.equals(senderKeyName.sender.deviceId()) &
+                  t.distributionId.equals(
+                    canonicalDistributionId(senderKeyName.distributionId),
+                  ),
+            ))
+            .getSingleOrNull();
     if (row == null) return null;
     return Uint8List.fromList(row.record);
   }

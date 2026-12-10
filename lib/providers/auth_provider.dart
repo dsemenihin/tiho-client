@@ -35,6 +35,12 @@ void _log(String message) {
   if (kDebugMode) debugPrint(message);
 }
 
+/// Бот (DeepSeek) без персистентности: при рестарте теряет ключи безвозвратно.
+/// Его недорасшифрованные кадры помечаем «потеряно» даже в группах — ждать
+/// SKDM от него бессмысленно. Для людей/клиентов в группе это неверно:
+/// сообщение восстановимо, когда придёт SKDM (см. `_retryPendingKey`).
+bool _isBotId(String id) => id.toLowerCase() == 'deepseek';
+
 sealed class AuthState {
   const AuthState();
 }
@@ -64,10 +70,45 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   int _reconnectAttempt = 0;
   bool _reconnectScheduled = false;
 
+  /// Очередь последовательной обработки кадров (см. [build]).
+  Future<void> _frameChain = Future<void>.value();
+
+  /// Минимальный интервал между обычными публикациями своего pre-key bundle:
+  /// сервер лимитирует POST /keys (10/мин на пользователя).
+  static const Duration _kPublishMinInterval = Duration(seconds: 30);
+
+  /// «Жёсткий» интервал для сценариев восстановления ([force]): собеседник
+  /// не смог расшифровать и ждёт наш свежий bundle.
+  static const Duration _kPublishForceMinInterval = Duration(seconds: 5);
+
+  /// Когда последний раз публиковали bundle (для троттлинга).
+  DateTime? _lastPublishAt;
+
+  /// Минимальный интервал между `key_request` одному отправителю в одном
+  /// чате: серия pending_key-сообщений должна давать ОДИН запрос (лимит
+  /// сервера 2/сек), а не запрос на каждое сообщение.
+  static const Duration _kKeyRequestMinInterval = Duration(seconds: 30);
+
+  /// Когда последний раз просили ключи (ключ «чат|отправитель»).
+  final Map<String, DateTime> _lastKeyRequestAt = <String, DateTime>{};
+
   @override
   Future<AuthState> build() async {
     final ws = ref.watch(wsClientProvider);
-    _frameSub = ws.frames.listen(_onFrame);
+    // Кадры обрабатываем СТРОГО последовательно. Stream.listen не ждёт
+    // async-колбэк, поэтому без очереди `msg` из офлайн-очереди мог
+    // обработаться параллельно с `auth_ok` — до того, как там появятся
+    // записи чатов (на чистой БД группа выглядела бы как 1:1). Порядок важен
+    // и для пары SKDM → сообщение: ключ обязан обработаться первым.
+    _frameSub = ws.frames.listen((frame) {
+      _frameChain = _frameChain
+          .then((_) => _onFrame(frame))
+          .catchError(
+            // Ошибка одного кадра не должна «заклинить» очередь: иначе все
+            // последующие кадры (включая msg) молча перестанут обрабатываться.
+            (Object e) => _log('frame chain error: ${e.runtimeType}'),
+          );
+    });
     _connSub = ws.connected.listen(_onConnectionChanged);
     _lifecycle = AppLifecycleListener(onResume: _onAppResumed);
     ref.onDispose(() {
@@ -121,6 +162,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     ref.read(authTokenProvider.notifier).set(token);
     _reconnectAttempt = 0;
     _reconnectScheduled = false;
+    // Новый вход — публикуем bundle без оглядки на прошлый троттлинг.
+    _lastPublishAt = null;
+    _lastKeyRequestAt.clear();
     try {
       await ref.read(secureStorageProvider).write(key: _tokenKey, value: token);
       await _connectAndAuth(token).timeout(const Duration(seconds: 10));
@@ -150,6 +194,8 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     _token = null;
     _reconnectAttempt = 0;
     _reconnectScheduled = false;
+    _lastPublishAt = null;
+    _lastKeyRequestAt.clear();
     state = const AsyncData(AuthUnauthenticated());
   }
 
@@ -334,16 +380,81 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   }
 
   /// Публикует свой pre-key bundle на сервере (POST /keys).
-  /// Ошибки не критичны — повторим при следующем auth_ok/key_request.
-  Future<void> _publishBundle() async {
+  ///
+  /// Bundle обязан быть свежим: одноразовый pre-key и kyber-ключ расходуются
+  /// при установлении сессии, и сервер не должен продолжать отдавать старые —
+  /// иначе собеседник зашифрует на «мёртвый» ключ и получит
+  /// invalidKeyIdentifier. Поэтому публикуем при входе, по key_request и
+  /// сразу после установления новой сессии.
+  ///
+  /// [force] — сценарий восстановления: обычный троттлинг игнорируем, но не
+  /// чаще [_kPublishForceMinInterval] (лимит сервера 10/мин).
+  ///
+  /// SignalService создаём напрямую из БД и clientId (как в [_handleMsg]):
+  /// после auth_ok провайдер может ещё не пересоздаться, а старый экземпляр
+  /// смотрит в уже закрытую БД.
+  Future<void> _publishBundle({bool force = false}) async {
     final token = _token;
-    final signal = ref.read(signalServiceProvider);
+    final db = ref.read(databaseProvider);
+    final signal = db == null ? null : _signalFor(db);
     if (token == null || signal == null) return;
+
+    final now = DateTime.now();
+    final last = _lastPublishAt;
+    final minInterval = force
+        ? _kPublishForceMinInterval
+        : _kPublishMinInterval;
+    if (last != null && now.difference(last) < minInterval) {
+      _log('publishBundle skipped (throttle force=$force)');
+      return;
+    }
+    _lastPublishAt = now;
     try {
-      await signal.publishBundle(token: token);
+      final ok = await signal
+          .publishBundle(token: token)
+          .timeout(const Duration(seconds: 5));
+      _log('publishBundle ok=$ok');
     } catch (e) {
       _log('publishBundle failed: ${e.runtimeType}');
     }
+  }
+
+  /// Просит отправителя [from] переслать ключи ещё раз (WS `key_request`).
+  ///
+  /// Нужно, когда мы не можем расшифровать его групповое сообщение или его
+  /// SKDM: собеседник считает, что ключ уже доставлен (отметка `_skdmSent`
+  /// в его памяти), и сам SKDM не повторяет. Типичный сценарий — очистка
+  /// локальной БД (переустановка): без запроса сообщения навсегда остаются
+  /// enc='pending_key'.
+  ///
+  /// Не чаще [_kKeyRequestMinInterval] на пару «чат+отправитель» (если не
+  /// [force]): пачка нерасшифрованных сообщений должна давать один запрос
+  /// (серверный лимит на `key_request` — 2/сек).
+  ///
+  /// [force] — сразу после принятия нового identity key собеседника: без
+  /// немедленного ресенда SKDM вся группа оставалась бы в «Ожидании ключа»
+  /// до истечения троттлинга.
+  void _requestKeys(String chatId, String from, {bool force = false}) {
+    // Себе ключи не запрашиваем: свой sender key уже есть, а key_request
+    // самому себе породил бы встречный SKDM/сброс сессии.
+    if (from == ref.read(clientIdProvider)) return;
+    final key = '$chatId|$from';
+    final now = DateTime.now();
+    final last = _lastKeyRequestAt[key];
+    if (!force &&
+        last != null &&
+        now.difference(last) < _kKeyRequestMinInterval) {
+      _log('KEY REQUEST skipped from=$from chat=$chatId (throttle)');
+      return;
+    }
+    if (!ref.read(wsClientProvider).sendKeyRequest(to: from)) {
+      // WS недоступен — запрос не ушёл. Троттлинг не взводим, чтобы
+      // повторить при следующем нерасшифрованном сообщении.
+      _log('KEY REQUEST failed from=$from chat=$chatId (ws offline)');
+      return;
+    }
+    _lastKeyRequestAt[key] = now;
+    _log('KEY REQUEST sent from=$from chat=$chatId (нужен ключ отправителя)');
   }
 
   /// Обработка кадра `key_request` от собеседника (E2E).
@@ -351,39 +462,52 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   /// `key_request` — абсолютный триггер «забыть всё, что было раньше»:
   /// собеседник (в первую очередь бот без персистентности) потерял ключи и
   /// не может расшифровать ни наши 1:1 сообщения, ни SKDM. Поэтому:
-  ///   1) сбрасываем сессию с ним и ВСЕ свои sender keys (ключ пересоздастся);
+  ///   1) сбрасываем 1:1-сессию с ним (SKDM уйдёт новым PreKey 0x03);
   ///   2) помечаем его нерасшифрованные входящие как окончательно
   ///      потерянные (повторные попытки бессмысленны и только шумят);
-  ///   3) принудительно пересоздаём и рассылаем SKDM по всем группам
-  ///      (resendAll зависит от непустого outbox и может ничего не сделать);
+  ///   3) пересылаем закэшированные SKDM по всем группам БЕЗ ротации своих
+  ///      sender keys (ротация сделала бы ещё не прочитанные сообщения
+  ///      вечно нечитаемыми);
   ///   4) переотправляем зависшие сообщения и переопубликовываем bundle.
   Future<void> _handleKeyRequest(Map<String, dynamic> frame) async {
     final from = frame['from'] as String?;
-    final signal = ref.read(signalServiceProvider);
+    // key_request от собственного адреса (второе устройство/бот на том же
+    // аккаунте): сбрасывать сессию с собой и слать себе SKDM бессмысленно —
+    // это только шум, лишние PreKey-кадры и расход одноразовых ключей.
+    final me = ref.read(clientIdProvider);
+    if (from != null && me != null && from == me) {
+      _log('key_request ignored (self)');
+      return;
+    }
+    final db = ref.read(databaseProvider);
+    // SignalService — из БД и clientId (как в _handleMsg): после auth_ok
+    // провайдер может быть ещё не пересоздан (null), и тогда сброс сессии
+    // с собеседником молча пропускался бы.
+    final signal = db == null ? null : _signalFor(db);
     if (from != null && signal != null) {
       try {
         await signal.deleteSession(ProtocolAddress(name: from, deviceId: 1));
         _log('SESSION RESET on key_request from=$from');
       } catch (e) {
-        _log('deleteSession on key_request failed from=$from: ${e.runtimeType}');
+        _log(
+          'deleteSession on key_request failed from=$from: ${e.runtimeType}',
+        );
       }
-      // Собеседник потерял ключи (например, рестарт бота) и не может
-      // расшифровать наши групповые сообщения. Сбрасываем ВСЕ свои sender
-      // keys: следующий SKDM пересоздаст ключ с нуля.
-      try {
-        await signal.resetAllSenderKeys();
-        _log('ALL SENDER KEYS RESET on key_request from=$from');
-      } catch (e) {
-        _log('resetAllSenderKeys on key_request failed: ${e.runtimeType}');
-      }
+      // Свои sender keys НЕ сбрасываем: у собеседника потеряны его копии, а
+      // наши ключи целы — ему нужен наш ТЕКУЩИЙ ключ, а не новый. Пересылка
+      // закэшированного SKDM (counter=0) позволяет ему прочитать и новые, и
+      // уже накопленные (pending_key) сообщения; ротация убила бы вторые.
+      // Сессия выше сброшена, поэтому SKDM уйдёт PreKey-сообщением (0x03).
       // Входящие от него, которые не расшифровались (pending_key), уже не
       // расшифровать никогда: его ключи потеряны. Переводим в signal_error,
       // чтобы не пытаться повторно при каждом SKDM. Историю не удаляем —
       // пользователь увидит «не удалось прочитать».
-      final db = ref.read(databaseProvider);
       if (db != null) {
         try {
-          final marked = await db.markPendingKeyAsLost(from);
+          final marked = await db.markPendingKeyAsLost(
+            from,
+            includeGroups: _isBotId(from),
+          );
           if (marked > 0) {
             _log('PENDING_KEY marked lost from=$from count=$marked');
           }
@@ -391,20 +515,24 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
           _log('markPendingKeyAsLost failed: ${e.runtimeType}');
         }
       }
-      // Сбрасываем отметку «SKDM разослан» в outbox: иначе _broadcastSkdm
-      // решит «уже разослано» и НЕ пересоздаст ключ.
+      // Снимаем отметку «SKDM разослан» в outbox: иначе отправка решит
+      // «уже отправлено» и не пошлёт ничего. Ключ при этом НЕ пересоздаётся:
+      // createSkdm отдаст закэшированный SKDM (counter=0) текущего ключа.
       ref.read(outboxProvider.notifier).resetSkdmSent();
-      // Принудительно разослать новые SKDM по всем группам, затем
-      // переотправить зависшие сообщения. Последовательно: ключ обязан уйти
-      // ДО текста (сервер присвоит SKDM меньший seq), и не должно быть гонки
-      // двух параллельных _broadcastSkdm.
+      // Переслать SKDM адресно запросившему (в остальных группах он тоже
+      // участник), затем переотправить зависшие сообщения. Последовательно:
+      // ключ обязан уйти ДО текста (сервер присвоит SKDM меньший seq), и не
+      // должно быть гонки двух параллельных рассылок. Остальные участники
+      // ничего не потеряли — им SKDM не пересылается.
       unawaited(() async {
         final outbox = ref.read(outboxProvider.notifier);
-        await outbox.rebroadcastGroupKeys();
+        await outbox.sendSkdmTo(from);
         await outbox.resendAll();
       }());
     }
-    await _publishBundle();
+    // Собеседник явно просит ключи — публикуем свой bundle принудительно:
+    // обычный троттлинг мог бы оставить на сервере израсходованный pre-key.
+    await _publishBundle(force: true);
   }
 
   /// Чистит локальную историю по сроку хранения. Ошибки не критичны.
@@ -443,18 +571,42 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     // расшифровываем 1:1, сохраняем sender key отправителя и НЕ пишем
     // в историю (это не сообщение пользователя).
     if (enc == kEncSkdm) {
+      // Страховка: адресный SKDM (поле `to`) должен приходить только адресату
+      // — сервер фильтрует по `to`. Если всё же пришёл чужой кадр, пытаться
+      // его расшифровать бессмысленно: любой сбой породил бы лишний
+      // key_request. Подтверждаем и молча игнорируем.
+      final to = frame['to'] as String?;
+      final meId = ref.read(clientIdProvider);
+      if (to != null && to.isNotEmpty && meId != null && to != meId) {
+        _log('SKDM skipped: addressed to=$to me=$meId chat=$chatId');
+        ws.sendAck(chatId: chatId, seq: seq);
+        return;
+      }
+      // SKDM от собственного адреса (второе устройство/бот на том же
+      // аккаунте). Свой sender key у нас уже есть; processSkdm с локальным
+      // адресом падает, а следом уходил key_request самому себе — цикл
+      // лишних сбросов сессии и PreKey-кадров.
+      if (meId != null && from == meId) {
+        _log('SKDM skipped: from self chat=$chatId');
+        ws.sendAck(chatId: chatId, seq: seq);
+        return;
+      }
       if (signal != null) {
+        final remoteAddr = ProtocolAddress(name: from, deviceId: 1);
+        // Была ли 1:1-сессия до расшифровки: SKDM часто приходит новым
+        // PreKey-сообщением. Считаем ДО try — значение нужно и в диагностике
+        // сбоя, и для решения «публиковать ли свежий bundle».
+        var hadSession = false;
         try {
-          final plain = await signal.decryptFromPayload(
-            ProtocolAddress(name: from, deviceId: 1),
-            rawPayload,
-          );
+          hadSession = await signal.hasSession(remoteAddr);
+          final plain = await signal.decryptFromPayload(remoteAddr, rawPayload);
           final skdm = base64Decode(utf8.decode(plain));
-          await signal.processSkdm(
-            ProtocolAddress(name: from, deviceId: 1),
-            chatId,
-            skdm,
-          );
+          await signal.processSkdm(remoteAddr, chatId, skdm);
+          if (!hadSession) {
+            // Сессию только что установили — публикуем свежий bundle, чтобы
+            // сервер не отдавал собеседникам израсходованный pre-key.
+            unawaited(_publishBundle());
+          }
           // Ключ отправителя сохранён — повторно расшифровываем ранее
           // нерасшифрованные сообщения этого отправителя (enc='pending_key').
           // Это закрывает сценарий «позднего участника»: сообщения пришли
@@ -462,7 +614,63 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
           // обработку кадра.
           unawaited(_retryPendingKey(chatId, from));
         } catch (e) {
-          _log('processSkdm failed from=$from: ${e.runtimeType}');
+          // Код ошибки обязателен: по одному runtimeType не отличить
+          // sessionNotFound (SKDM зашифрован старой сессией) от
+          // invalidKeyIdentifier (израсходованный pre-key собеседника) и
+          // invalidMessage (replay/испорченный кадр).
+          final code = e is LibSignalException ? e.code : null;
+          _log(
+            'processSkdm failed from=$from chat=$chatId '
+            'hasSession=$hadSession type=${e.runtimeType} code=$code',
+          );
+          // UntrustedIdentityError — у отправителя сменился identity key
+          // (переустановка приложения, очистка БД). Без авто-принятия
+          // получается мёртвая петля: просим ключ → он повторяет SKDM →
+          // снова untrusted, и группа навсегда остаётся в «Ожидании ключа».
+          // Принимаем новый ключ сразу (гибрид-режим TOFU, как в 1:1), но
+          // обязательно оповещаем пользователя: баннер в чате.
+          var acceptedIdentity = false;
+          if (e is UntrustedIdentityError) {
+            try {
+              final token = _token;
+              acceptedIdentity =
+                  token != null &&
+                  await signal.acceptNewIdentity(
+                    token: token,
+                    remoteAddress: remoteAddr,
+                  );
+              if (acceptedIdentity) {
+                ref.read(securityNoticeProvider.notifier).mark(chatId);
+                // Наш SKDM этому собеседнику раньше не ушёл (падал на его
+                // старом ключе), а `_skdmSent` уже помечен — снимаем отметку,
+                // чтобы ближайшая отправка разослала SKDM заново.
+                ref.read(outboxProvider.notifier).resetSkdmSent();
+                _log('IDENTITY ACCEPTED from=$from chat=$chatId (skdm)');
+              } else {
+                _log(
+                  'IDENTITY ACCEPT failed from=$from chat=$chatId '
+                  '(bundle unavailable)',
+                );
+              }
+            } catch (e2) {
+              _log('acceptNewIdentity failed from=$from: ${e2.runtimeType}');
+            }
+          }
+          // Sender key не сохранён, а кадр будет ACK-нут и потерян, поэтому
+          // просим ключи: собеседник сбросит сессию и перешлёт SKDM
+          // PreKey-сообщением (0x03). Свой bundle публикуем ТОЛЬКО когда
+          // причина — наши ключи (сменился identity собеседника или он
+          // использовал израсходованный pre-key): при обычном сбое MAC/цепи
+          // переопубликация лишь съедает серверный лимит keys_put (10/мин),
+          // после чего bundle становится недоступен всем.
+          final keyProblem =
+              acceptedIdentity ||
+              (e is LibSignalException &&
+                  e.code == LibSignalErrorCode.invalidKeyIdentifier);
+          if (keyProblem) unawaited(_publishBundle(force: true));
+          // После принятия ключа запрос принудительный — троттлинг только
+          // удлинил бы «Ожидание ключа» у всех участников группы.
+          _requestKeys(chatId, from, force: acceptedIdentity);
         }
       }
       // Подтверждаем доставку, чтобы сервер не держал кадр в буфере.
@@ -477,9 +685,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     var storedEnc = enc;
     if (enc == kEncSignal) {
       if (signal != null) {
-        // Группа (больше 2 участников) — расшифровываем через Sender Key,
-        // 1:1 — обычным Signal-сессионным шифром.
-        final isGroup = await _isGroupChat(chatId);
+        // Группа (id с префиксом `grp:`) — расшифровываем через Sender Key,
+        // остальные чаты — обычным Signal-сессионным шифром.
+        final isGroup = _isGroupChat(chatId);
         // Диагностика: разбираем payload до расшифровки (маркер типа,
         // размер) и состояние сессии — чтобы понять причину сбоя.
         final remoteAddr = ProtocolAddress(name: from, deviceId: 1);
@@ -497,37 +705,52 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
         );
         try {
           final plain = isGroup
-              ? await signal.groupDecrypt(
-                  remoteAddr,
-                  chatId,
-                  rawPayload,
-                )
-              : await signal.decryptFromPayload(
-                  remoteAddr,
-                  rawPayload,
-                );
+              ? await signal.groupDecrypt(remoteAddr, chatId, rawPayload)
+              : await signal.decryptFromPayload(remoteAddr, rawPayload);
           payload = utf8.decode(plain);
           _log('DECRYPT ok from=$from chat=$chatId');
+          // Сессия только что установлена (PreKey-сообщение без прежней
+          // сессии): наш одноразовый pre-key израсходован. Сразу публикуем
+          // свежий bundle, иначе сервер продолжит отдавать собеседникам
+          // «мёртвый» pre-key, и они получат invalidKeyIdentifier.
+          if (!isGroup && !hasSess && marker == 0x03) {
+            unawaited(_publishBundle());
+          }
         } catch (e) {
-          // В лог — только тип ошибки и метаданные, без текста/ключей.
+          // В лог — только тип/код ошибки и метаданные, без текста/ключей.
+          final code = e is LibSignalException ? e.code : null;
           _log(
             'DECRYPT FAILED from=$from chat=$chatId isGroup=$isGroup '
             'hasSession=$hasSess marker=$marker payloadLen=$payloadLen '
-            'type=${e.runtimeType}',
+            'type=${e.runtimeType} code=$code',
           );
-          // Группа: если ключа отправителя ещё нет (SKDM не пришёл или
-          // пришёл позже), это НЕ ошибка — сообщение ждёт ключ. Помечаем
-          // enc='pending_key' и расшифруем повторно, когда придёт SKDM
-          // (см. _retryPendingKey). Иначе сообщение потерялось бы навсегда.
-          final noSenderKey = e is LibSignalException &&
+          // Группа: любой сбой потенциально восстановим — либо sender key
+          // отправителя ещё не пришёл (SKDM не дошёл/пришёл позже), либо
+          // ключ разошёлся (придёт новый SKDM после key_request). Помечаем
+          // enc='pending_key' и перерасшифруем при SKDM (см.
+          // _retryPendingKey). Пометив сообщение окончательно потерянным
+          // (signal_error), мы бы сделали его нечитаемым навсегда — именно
+          // это и случилось, когда групповой кадр приняли за 1:1.
+          final noSenderKey =
+              e is LibSignalException &&
               (e.code == LibSignalErrorCode.sessionNotFound ||
                   e.code == LibSignalErrorCode.invalidSenderKeySession);
-          if (isGroup && noSenderKey) {
+          if (isGroup) {
             storedEnc = 'pending_key';
-            _log(
-              'DECRYPT pending_key from=$from chat=$chatId '
-              '(нет sender key, ждём SKDM)',
-            );
+            if (noSenderKey) {
+              _log(
+                'DECRYPT pending_key from=$from chat=$chatId '
+                '(нет sender key, ждём SKDM)',
+              );
+              // Собеседник считает, что SKDM уже доставлен (отметка
+              // `_skdmSent` в его памяти), и сам его не повторит — без
+              // запроса сообщение навсегда осталось бы pending_key (типично
+              // после очистки БД). Свой bundle публикуем: собеседник
+              // установит новую сессию и пришлёт SKDM PreKey-сообщением
+              // (0x03), а не мёртвым 0x02.
+              unawaited(_publishBundle());
+              _requestKeys(chatId, from);
+            }
           } else {
             storedEnc = 'signal_error';
           }
@@ -540,7 +763,8 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
           if (!isGroup && e is UntrustedIdentityError) {
             try {
               final token = _token;
-              final accepted = token != null &&
+              final accepted =
+                  token != null &&
                   await signal.acceptNewIdentity(
                     token: token,
                     remoteAddress: remoteAddr,
@@ -573,6 +797,10 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
               e.code == LibSignalErrorCode.invalidKeyIdentifier) {
             try {
               await signal.deleteSession(remoteAddr);
+              // Сначала публикуем свой свежий bundle: собеседник возьмёт его
+              // при переотправке, иначе снова попадёт на израсходованный
+              // pre-key и получит invalidKeyIdentifier по кругу.
+              await _publishBundle(force: true);
               ws.sendKeyRequest(to: from);
               _log(
                 'SESSION RESET requested from=$from chat=$chatId '
@@ -592,6 +820,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
               e.code == LibSignalErrorCode.invalidMessage) {
             try {
               await signal.deleteSession(remoteAddr);
+              // Свежий bundle — до key_request: собеседник расшифрует наше
+              // следующее (переотправленное) сообщение по новому pre-key.
+              await _publishBundle(force: true);
               ws.sendKeyRequest(to: from);
               ref.read(securityNoticeProvider.notifier).mark(chatId);
               _log(
@@ -600,6 +831,24 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
               );
             } catch (e2) {
               _log('session reset failed from=$from: ${e2.runtimeType}');
+            }
+          }
+          // В 1:1 нет сессии с отправителем: собеседник переустановил
+          // приложение/очистил БД и пишет по старой сессии. Сбрасывать нам
+          // нечего, но просим его пересоздать сессию и публикуем свой свежий
+          // bundle — иначе он возьмёт наш израсходованный pre-key.
+          if (!isGroup &&
+              e is LibSignalException &&
+              e.code == LibSignalErrorCode.sessionNotFound) {
+            try {
+              await _publishBundle(force: true);
+              ws.sendKeyRequest(to: from);
+              _log('KEY REQUEST on sessionNotFound from=$from chat=$chatId');
+            } catch (e2) {
+              _log(
+                'sessionNotFound recovery failed from=$from: '
+                '${e2.runtimeType}',
+              );
             }
           }
           // Группа: MAC fail при расшифровке группового сообщения означает,
@@ -612,13 +861,15 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
               e.code == LibSignalErrorCode.invalidMessage) {
             try {
               await signal.resetSenderKey(chatId);
-              ws.sendKeyRequest(to: from);
+              _requestKeys(chatId, from);
               _log(
                 'GROUP SENDER KEY RESET requested from=$from chat=$chatId '
                 '(invalidMessage/MAC)',
               );
             } catch (e2) {
-              _log('group sender key reset failed from=$from: ${e2.runtimeType}');
+              _log(
+                'group sender key reset failed from=$from: ${e2.runtimeType}',
+              );
             }
           }
         }
@@ -692,38 +943,42 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     );
   }
 
-  /// true, если чат — группа (больше 2 участников). Для групп enc=signal
-  /// означает Sender Key шифротекст, для 1:1 — обычный Signal.
-  Future<bool> _isGroupChat(String chatId) async {
-    final db = ref.read(databaseProvider);
-    if (db == null) return false;
-    final chat = await db.getChat(chatId);
-    if (chat == null) return false;
-    final members = chat.membersJson
-        .split(',')
-        .where((p) => p.isNotEmpty)
-        .toList();
-    return members.length > 2;
-  }
+  /// true, если чат — группа. Инвариант сервера (hub.isGroup): id группы
+  /// всегда начинается с `grp:`, 1:1 — это просто client_id.
+  ///
+  /// Раньше проверяли `members_json` из локальной записи чата, но кадры могут
+  /// прийти раньше, чем `_handleAuthOk` создаст/обновит эту запись (на чистой
+  /// БД — когда участник заходит последним и получает историю из офлайн-
+  /// очереди). Тогда групповой SenderKey-шифротекст пытались расшифровать как
+  /// 1:1, получали sessionNotFound и помечали сообщение `signal_error`, т.е.
+  /// теряли его навсегда. Префикс от состояния БД не зависит.
+  bool _isGroupChat(String chatId) => chatId.startsWith('grp:');
 
   /// Повторно расшифровывает сообщения чата, ожидавшие ключ (enc='pending_key').
   ///
   /// Вызывается после обработки SKDM от [from]: sender key отправителя
   /// теперь сохранён, и ранее нерасшифрованные его сообщения можно
-  /// прочитать. Успешно расшифрованные обновляем в БД (payload + enc='signal'),
-  /// что автоматически перерисует UI (watchMessages). Неудачные оставляем
-  /// как pending_key — попробуем при следующем SKDM.
+  /// прочитать. В группах дополнительно пробуем `signal_error` (например,
+  /// кадр был ошибочно принят за 1:1 и помечен как окончательно потерянный
+  /// — SKDM даёт второй шанс). Успешно расшифрованные обновляем в БД
+  /// (payload + enc='signal'), что автоматически перерисует UI
+  /// (watchMessages). Неудачные оставляем как есть — попробуем при следующем
+  /// SKDM.
   Future<void> _retryPendingKey(String chatId, String from) async {
     final db = ref.read(databaseProvider);
     if (db == null) return;
     final signal = _signalFor(db);
     if (signal == null) return;
 
-    final pending = await db.pendingKeyMessages(chatId, from: from);
-    if (pending.isEmpty) return;
-    _log(
-      'RETRY pending_key chat=$chatId from=$from count=${pending.length}',
+    final pending = await db.pendingKeyMessages(
+      chatId,
+      from: from,
+      // 1:1-сообщения с signal_error не восстановить (ключи потеряны), а в
+      // группе причина могла быть иной — пробуем.
+      includeSignalError: _isGroupChat(chatId),
     );
+    if (pending.isEmpty) return;
+    _log('RETRY pending_key chat=$chatId from=$from count=${pending.length}');
 
     final remoteAddr = ProtocolAddress(name: from, deviceId: 1);
     var ok = 0;
@@ -739,7 +994,8 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
             .read(notificationProvider.notifier)
             .onDecryptedMessage(chatId: chatId, from: from, text: text);
       } catch (e) {
-        // Всё ещё не расшифровывается — оставляем pending_key.
+        // Всё ещё не расшифровывается — оставляем как есть (pending_key
+        // или signal_error): попробуем при следующем SKDM.
         _log('RETRY failed chat=$chatId seq=${m.seq}: ${e.runtimeType}');
       }
     }

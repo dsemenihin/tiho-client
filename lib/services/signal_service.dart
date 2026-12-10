@@ -88,24 +88,30 @@ class SignalService {
 
   /// Собирает [PreKeyBundle] для публикации на сервере.
   ///
-  /// Если в БД ещё нет pre-key/signed/kyber ключей — генерирует и сохраняет
-  /// их. Возвращает bundle с публичными ключами (приватные остаются локально).
+  /// Если в БД ещё нет signed/kyber ключей — генерирует и сохраняет их.
+  /// Возвращает bundle с публичными ключами (приватные остаются локально).
+  ///
+  /// ⚠️ Одноразовый EC pre-key в bundle НЕ публикуется (`preKeyId: null`) —
+  /// это штатный режим libsignal («no one-time pre-key», X3DH по signed +
+  /// kyber). Причина: сервер хранит bundle как статичный blob и не «выдаёт»
+  /// ключи по одному, а клиент выводит одноразовый ключ из эксплуатации после
+  /// первой расшифровки. Второй PreKey-кадр (SKDM соседу, новое устройство,
+  /// повтор после key_request) падал с `invalidKeyIdentifier`, пока не
+  /// переопубликуем bundle — а переопубликация троттлится лимитом `keys_put`
+  /// (10/мин). Отсюда были «штормы» key_request/SKDM в группах.
   Future<PreKeyBundle> buildPreKeyBundle() async {
     final identity = await ensureIdentity();
     final regId = await _identityStore.getLocalRegistrationId();
 
-    // Одноразовый pre-key.
-    final preKey = await _ensurePreKey();
-    // Подписанный pre-key.
+    // Подписанный pre-key (стабильный, не ротируется на каждом вызове).
     final signedPreKey = await _ensureSignedPreKey(identity);
-    // Kyber (PQXDH) pre-key.
+    // Kyber (PQXDH) pre-key — last-resort: один и тот же ключ, переиспользуемый
+    // разными собеседниками (защита от replay — учёт троек в store).
     final kyberPreKey = await _ensureKyberPreKey(identity);
 
     return PreKeyBundle(
       registrationId: regId,
       deviceId: _localAddress.deviceId(),
-      preKeyId: preKey.id(),
-      preKeyPublic: preKey.publicKey(),
       signedPreKeyId: signedPreKey.id(),
       signedPreKeyPublic: signedPreKey.publicKey().toList(),
       signedPreKeySignature: signedPreKey.signature().toList(),
@@ -367,8 +373,7 @@ class SignalService {
 
   /// Сериализует [PreKeyBundle] в JSON (байты — base64).
   Map<String, dynamic> _bundleToJson(PreKeyBundle b) {
-    String? b64(Uint8List? bytes) =>
-        bytes == null ? null : base64Encode(bytes);
+    String? b64(Uint8List? bytes) => bytes == null ? null : base64Encode(bytes);
     return {
       'registrationId': b.registrationId(),
       'deviceId': b.deviceId(),
@@ -413,26 +418,6 @@ class SignalService {
 
   // ---------- Генерация и хранение своих ключей ----------
 
-  Future<PreKeyRecord> _ensurePreKey() async {
-    final ids = await _preKeyStore.getAllPreKeyIds();
-    if (ids.isNotEmpty) {
-      // Детерминированно берём последний созданный ключ (максимальный id),
-      // а не произвольный ids.first: иначе опубликованный bundle может
-      // ссылаться на один ключ, а собеседник закэширует другой.
-      final id = ids.reduce((a, b) => a > b ? a : b);
-      final existing = await _preKeyStore.loadPreKey(id);
-      if (existing != null) return existing;
-    }
-    final pair = PrivateKey.generate();
-    final record = PreKeyRecord(
-      id: _nextId(),
-      publicKey: pair.getPublicKey(),
-      privateKey: pair,
-    );
-    await _preKeyStore.storePreKey(record.id(), record);
-    return record;
-  }
-
   Future<SignedPreKeyRecord> _ensureSignedPreKey(
     IdentityKeyPair identity,
   ) async {
@@ -460,12 +445,17 @@ class SignalService {
     return record;
   }
 
-  Future<KyberPreKeyRecord> _ensureKyberPreKey(
-    IdentityKeyPair identity,
-  ) async {
+  Future<KyberPreKeyRecord> _ensureKyberPreKey(IdentityKeyPair identity) async {
+    // Один стабильный ключ на всё устройство (last-resort). Сервер отдаёт
+    // его в bundle всем собеседникам, и он же переиспользуется при повторных
+    // X3DH — libsignal это допускает, а защита от replay живёт в
+    // markKyberPreKeyUsed (учёт троек kyber+signed+base).
+    //
+    // Раньше здесь брались только НЕиспользованные ключи и каждый расход
+    // порождал новый: bundle «протухал» сразу после первой расшифровки, а до
+    // переопубликации второй PreKey-кадр не расшифровывался вообще.
     final ids = await _kyberPreKeyStore.getAllKyberPreKeyIds();
     if (ids.isNotEmpty) {
-      // Детерминированно берём последний созданный kyber pre-key.
       final id = ids.reduce((a, b) => a > b ? a : b);
       final existing = await _kyberPreKeyStore.loadKyberPreKey(id);
       if (existing != null) return existing;
@@ -554,9 +544,7 @@ class SignalService {
   /// новый SKDM, а старый кэш не будет выслан повторно.
   Future<void> resetSenderKey(String chatId) async {
     final distId = _distributionId(chatId);
-    await _senderKeyStore.deleteSenderKey(
-      SenderKeyName(_localAddress, distId),
-    );
+    await _senderKeyStore.deleteSenderKey(SenderKeyName(_localAddress, distId));
     await _db.deleteCachedSkdm(distId);
   }
 

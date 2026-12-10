@@ -135,6 +135,7 @@ class WsClient {
     required String clientMsgId,
     required String payload,
     String enc = 'none',
+    String? to,
     Map<String, dynamic>? replyTo,
     Map<String, dynamic>? forwardedFrom,
     Map<String, dynamic>? media,
@@ -146,6 +147,9 @@ class WsClient {
       'enc': enc,
       'payload': payload,
       'client_ts': DateTime.now().millisecondsSinceEpoch,
+      // Адресная доставка (SKDM): сервер отдаст кадр только этому участнику
+      // (и поставит в его персональную очередь, если он офлайн).
+      if (to != null) 'to': to,
       if (replyTo != null) 'reply_to': replyTo,
       if (forwardedFrom != null) 'forwarded_from': forwardedFrom,
       if (media != null) 'media': media,
