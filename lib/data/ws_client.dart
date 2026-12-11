@@ -15,9 +15,14 @@ const Duration _connectTimeout = Duration(seconds: 5);
 const int kCloseSuperseded = 4409;
 
 class WsClient {
-  WsClient({required this.url});
+  /// [url] можно задать сразу или при каждом [connect] — тогда смена
+  /// адреса сервера не требует пересоздания клиента.
+  WsClient({String? url}) : _url = url;
 
-  final String url;
+  String? _url;
+
+  /// Текущий адрес WebSocket (null — ещё не задан).
+  String? get url => _url;
 
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _sub;
@@ -40,7 +45,9 @@ class WsClient {
 
   bool _disconnectedNotified = false;
 
-  Future<void> connect(String token) async {
+  /// [url] — адрес конкретного подключения (переопределяет сохранённый).
+  Future<void> connect(String token, {String? url}) async {
+    if (url != null) _url = url;
     await _open();
     send({'type': 'auth', 'proto_version': 1, 'token': token});
   }
@@ -48,7 +55,11 @@ class WsClient {
   Future<void> _open() async {
     await _closeChannel();
 
-    final ws = await WebSocket.connect(url).timeout(_connectTimeout);
+    final target = _url;
+    if (target == null) {
+      throw StateError('WsClient: не задан адрес сервера');
+    }
+    final ws = await WebSocket.connect(target).timeout(_connectTimeout);
     final channel = IOWebSocketChannel(ws);
     _channel = channel;
 

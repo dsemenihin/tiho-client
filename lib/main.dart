@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:libsignal/libsignal.dart';
@@ -24,10 +26,19 @@ void main() async {
 
   final window = WindowManager.instance.getCurrent();
   if (window != null) {
-    final size = await WindowStateManager.getSavedSize();
-    window.setSize(size.toNative(), false);
+    final saved = await WindowStateManager.getSavedState();
+    // Размер восстанавливаем как клиентскую область (setSize), позицию — как
+    // frame-координаты окна. Асимметрия важна: см. комментарий в window_state.dart.
+    window.setSize(saved.size.toNative(), false);
     final state = WindowStateManager(window);
     state.attach();
+    // Позиция и maximize применяются только к показанному окну.
+    unawaited(
+      state.applyAfterShown(
+        position: saved.position,
+        maximized: saved.maximized,
+      ),
+    );
   }
 
   runApp(const ProviderScope(child: MessengerApp()));

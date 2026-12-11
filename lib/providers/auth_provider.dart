@@ -14,17 +14,20 @@ import '../data/ws_client.dart';
 
 import '../services/history_service.dart';
 import '../services/media_service.dart';
+import '../services/server_config.dart';
 import '../services/signal_service.dart';
+import 'client_slot.dart';
 import 'data_providers.dart';
 import 'notifications_provider.dart';
 import 'outbox_provider.dart';
 import 'presence_provider.dart';
 import 'security_notice_provider.dart';
+import 'server_config_provider.dart';
 
-const String kClientSlot = String.fromEnvironment(
-  'CLIENT_ID',
-  defaultValue: 'default',
-);
+/// Слот клиента (`--dart-define CLIENT_ID`) теперь в `client_slot.dart`:
+/// его читают и провайдеры конфига сервера. Реэкспорт сохранён, чтобы
+/// существующие импорты `auth_provider.dart` не менялись.
+export 'client_slot.dart';
 
 String get _tokenKey => 'token_$kClientSlot';
 
@@ -156,8 +159,42 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     await _connectAndAuth(token);
   }
 
-  Future<void> login(String token) async {
+  /// Вход. [config] и [mode] — выбор с экрана логина (адрес сервера и
+  /// профиль локальной базы); без них используется сохранённый выбор.
+  ///
+  /// При смене адреса старый токен не переиспользуем: секрет принадлежит
+  /// конкретному серверу, а после переезда его вводят заново.
+  Future<void> login(
+    String token, {
+    ServerConfig? config,
+    DbProfileMode? mode,
+  }) async {
     state = const AsyncLoading();
+    final target = config;
+    final prev = ref.read(serverConfigProvider).value;
+    final serverChanged = target != null && prev != null && prev != target;
+    if (serverChanged) {
+      // Чужой сервер: стираем токен, рвём соединение и забываем clientId,
+      // чтобы БД прошлого сервера не открылась под новым адресом.
+      try {
+        await ref.read(secureStorageProvider).delete(key: _tokenKey);
+      } catch (_) {}
+      MediaService.uploadCache.clear();
+      await ref.read(wsClientProvider).disconnect();
+      ref.read(clientIdProvider.notifier).set(null);
+    }
+    if (target != null) {
+      await ref.read(serverConfigProvider.notifier).save(target);
+    }
+    if (mode != null) {
+      final prevMode = ref.read(dbProfileModeProvider).value;
+      await ref.read(dbProfileModeProvider.notifier).save(mode);
+      // Смена профиля меняет файл БД — clientId прошлой базы неактуален.
+      if (prevMode != null && prevMode != mode) {
+        ref.read(clientIdProvider.notifier).set(null);
+      }
+    }
+
     _token = token;
     ref.read(authTokenProvider.notifier).set(token);
     _reconnectAttempt = 0;
@@ -173,10 +210,21 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     }
   }
 
+  /// Адрес WebSocket из сохранённого конфига (ждём загрузку prefs).
+  /// Ошибку конфига не превращаем в падение автовхода — идём на дефолт.
+  Future<String> _wsUrl() async {
+    try {
+      final cfg = await ref.read(serverConfigProvider.future);
+      return cfg.wsUrl;
+    } catch (_) {
+      return ServerConfig.fallback.wsUrl;
+    }
+  }
+
   Future<void> _connectAndAuth(String token) async {
     final ws = ref.read(wsClientProvider);
     try {
-      await ws.connect(token);
+      await ws.connect(token, url: await _wsUrl());
     } catch (_) {
       _onConnectionChanged(false);
     }
@@ -191,6 +239,8 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     await ref.read(wsClientProvider).disconnect();
     ref.read(clientIdProvider.notifier).set(null);
     ref.read(authTokenProvider.notifier).set(null);
+    // Экран логина перечитает последний clientId и имя файла базы.
+    ref.invalidate(lastClientIdProvider);
     _token = null;
     _reconnectAttempt = 0;
     _reconnectScheduled = false;
@@ -302,9 +352,10 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     final clientId = frame['client_id'] as String;
 
     ref.read(clientIdProvider.notifier).set(clientId);
+    unawaited(_rememberLastClient(clientId));
     // Берём БД напрямую по clientId: databaseProvider мог закэшировать null
     // (clientId был null при старте), и ref.read вернул бы устаревшее значение.
-    final db = ref.read(databaseProvider) ?? AppDatabase(clientId);
+    final db = ref.read(databaseProvider) ?? AppDatabase(_dbKeyFor(clientId));
 
     // Любая ошибка при разборе auth_ok не должна оставлять вечный спиннер:
     // переводим состояние в AsyncError, чтобы UI показал экран логина.
@@ -928,6 +979,26 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     }
   }
 
+  /// Ключ локальной БД по текущему выбору на логине (адрес + профиль).
+  /// Fallback нужен, если databaseProvider ещё не пересчитался после auth_ok.
+  String _dbKeyFor(String clientId) {
+    final cfg = ref.read(serverConfigProvider).value ?? ServerConfig.fallback;
+    final mode = ref.read(dbProfileModeProvider).value ?? DbProfileMode.common;
+    return dbKeyFor(clientId: clientId, mode: mode, server: cfg);
+  }
+
+  /// Запоминает clientId для экрана логина (строка «Файл: messenger_…»).
+  Future<void> _rememberLastClient(String clientId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await ServerConfigStore(
+        prefs,
+        slot: kClientSlot,
+      ).saveLastClientId(clientId);
+      ref.invalidate(lastClientIdProvider);
+    } catch (_) {}
+  }
+
   /// Создаёт SignalService напрямую из БД и текущего clientId.
   ///
   /// Не используем signalServiceProvider: он зависит от databaseProvider
@@ -940,6 +1011,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     return SignalService(
       db: db,
       localAddress: ProtocolAddress(name: clientId, deviceId: 1),
+      httpBase: ref.read(httpBaseProvider),
     );
   }
 

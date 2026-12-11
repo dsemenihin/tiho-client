@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/avatar_versions.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
+import '../providers/server_config_provider.dart';
 import '../providers/profiles_provider.dart';
 import '../services/avatar_service.dart';
 import '../widgets/avatar_cropper.dart';
@@ -119,10 +120,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         acceptedTypeGroups: const [
           XTypeGroup(
             label: 'Изображения',
-            extensions: [
-              'jpg', 'jpeg', 'png',
-              'JPG', 'JPEG', 'PNG',
-            ],
+            extensions: ['jpg', 'jpeg', 'png', 'JPG', 'JPEG', 'PNG'],
           ),
         ],
       );
@@ -145,15 +143,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final token = await _token();
     if (token == null) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Нет токена авторизации')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Нет токена авторизации')));
       }
       return;
     }
 
     setState(() => _uploading = true);
-    final version = await AvatarService(token: token).upload(cropped);
+    final version = await AvatarService(
+      token: token,
+      baseUrl: ref.read(httpBaseProvider),
+    ).upload(cropped);
     if (!mounted) return;
     setState(() => _uploading = false);
 

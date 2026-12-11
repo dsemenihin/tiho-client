@@ -14,10 +14,19 @@ void main() {
     });
     await tester.pump();
 
-    expect(find.byType(CircularProgressIndicator), findsNothing,
-        reason: 'still loading after 3s');
+    expect(
+      find.byType(CircularProgressIndicator),
+      findsNothing,
+      reason: 'still loading after 3s',
+    );
     expect(find.text('Messenger'), findsWidgets);
-    expect(find.byType(TextField), findsOneWidget);
+    // Два поля: адрес сервера и токен.
+    expect(find.byType(TextField), findsNWidgets(2));
+    expect(find.text('Адрес сервера'), findsOneWidget);
+    expect(find.text('Токен'), findsOneWidget);
+    // Переключатель профиля локальной базы.
+    expect(find.text('Общий'), findsOneWidget);
+    expect(find.text('Свой'), findsOneWidget);
     expect(find.text('Войти'), findsOneWidget);
   });
 }

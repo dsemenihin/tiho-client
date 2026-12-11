@@ -7,6 +7,8 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../services/server_config.dart';
+
 import 'db_crypto.dart';
 
 part 'database.g.dart';
@@ -231,12 +233,15 @@ class SignalSkdmCache extends Table {
   ],
 )
 class AppDatabase extends _$AppDatabase {
-  AppDatabase(this.clientId) : super(_openConnection(clientId));
+  /// [dbKey] — ключ локальной базы: `clientId` (общий профиль) или
+  /// `clientId@host_port` (профиль сервера). Из него строится имя файла
+  /// `messenger_<dbKey>.sqlite`.
+  AppDatabase(this.dbKey) : super(_openConnection(dbKey));
 
   /// Конструктор для тестов: внешнее соединение (например, in-memory).
-  AppDatabase.forTesting(super.executor) : clientId = 'test';
+  AppDatabase.forTesting(super.executor) : dbKey = 'test';
 
-  final String clientId;
+  final String dbKey;
 
   // При смене схемы база пересоздаётся (destructiveFallback): локальные данные
   // не бережём — пользователь просто логинится заново (см. PROJECT_PROTOCOLS).
@@ -808,10 +813,10 @@ class AppDatabase extends _$AppDatabase {
   }
 }
 
-LazyDatabase _openConnection(String clientId) {
+LazyDatabase _openConnection(String dbKey) {
   return LazyDatabase(() async {
     final dir = await getApplicationDocumentsDirectory();
-    final file = File(p.join(dir.path, 'messenger_$clientId.sqlite'));
+    final file = File(p.join(dir.path, dbFileName(dbKey)));
     // Ключ SQLCipher читается из secure storage (инвариант 4).
     final key = await loadOrCreateDbKey(const FlutterSecureStorage());
     return NativeDatabase.createInBackground(

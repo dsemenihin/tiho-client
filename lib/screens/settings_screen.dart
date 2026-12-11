@@ -2,17 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/avatar_versions.dart';
+import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
 import '../providers/font_scale_provider.dart';
 import '../providers/history_provider.dart';
 import '../providers/link_preview_provider.dart';
 import '../providers/notifications_provider.dart';
 import '../providers/photo_quality_provider.dart';
+import '../providers/server_config_provider.dart';
 import '../providers/smiley_provider.dart';
 import '../providers/theme_provider.dart';
 import '../services/avatar_service.dart';
 import '../services/history_service.dart';
 import '../services/link_preview_store.dart';
+import '../services/server_config.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -133,6 +136,8 @@ class SettingsScreen extends ConsumerWidget {
           const _LinkPreviewSection(),
           const Divider(),
           const _AvatarCacheSection(),
+          const Divider(),
+          const _ServerSection(),
         ],
       ),
     );
@@ -586,6 +591,99 @@ class _HistorySectionState extends ConsumerState<_HistorySection> {
                   )
                 : const Icon(Icons.delete_forever_outlined),
             label: const Text('Удалить всю историю'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Раздел «Сервер»: показывает, к какому серверу подключён клиент и какой
+/// файл локальной базы открыт, плюс быстрый выход на экран входа для смены
+/// адреса (адрес подставится из сохранённого).
+class _ServerSection extends ConsumerWidget {
+  const _ServerSection();
+
+  /// Подтверждение смены сервера: выходим из аккаунта, экран входа
+  /// откроется с текущим адресом.
+  Future<void> _changeServer(BuildContext context, WidgetRef ref) async {
+    final mode = ref.read(dbProfileModeProvider).value ?? DbProfileMode.common;
+    final keep = mode == DbProfileMode.common
+        ? 'История останется: общий профиль не привязан к адресу.'
+        : 'История этого сервера останется в его собственном файле базы.';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Сменить сервер?'),
+        content: Text(
+          'Придётся войти заново: токен привязан к текущему серверу. '
+          'Адрес на экране входа уже будет заполнен. $keep',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Сменить'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    // Настройки открыты поверх корня: сначала возвращаемся к корню (там
+    // `_Root` сам покажет экран входа после выхода), иначе экран настроек
+    // останется висеть поверх логина.
+    final auth = ref.read(authProvider.notifier);
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    await auth.logout();
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cfg = ref.watch(serverConfigProvider).value ?? ServerConfig.fallback;
+    final mode = ref.watch(dbProfileModeProvider).value ?? DbProfileMode.common;
+    final db = ref.watch(databaseProvider);
+    final hintStyle = TextStyle(
+      fontSize: 16,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Text('Сервер', style: TextStyle(fontSize: 28)),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          child: Text(
+            cfg.authority,
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w500),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          child: Text(
+            mode == DbProfileMode.common
+                ? 'Локальная база: общий профиль (один файл для всех серверов)'
+                : 'Локальная база: отдельный файл для этого сервера',
+            style: hintStyle,
+          ),
+        ),
+        if (db != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('Файл: ${dbFileName(db.dbKey)}', style: hintStyle),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: OutlinedButton.icon(
+            onPressed: () => _changeServer(context, ref),
+            icon: const Icon(Icons.swap_horiz),
+            label: const Text('Сменить сервер'),
           ),
         ),
       ],

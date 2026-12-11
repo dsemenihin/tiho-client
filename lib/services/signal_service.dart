@@ -64,13 +64,19 @@ class SignalService {
     required AppDatabase db,
     required ProtocolAddress localAddress,
     AddressLock? lock,
+    String? httpBase,
   }) : _db = db,
        _localAddress = localAddress,
-       _lock = lock ?? AddressLock();
+       _lock = lock ?? AddressLock(),
+       _httpBase = httpBase ?? _kHttpBase;
 
   final AppDatabase _db;
   final ProtocolAddress _localAddress;
   final AddressLock _lock;
+
+  /// База HTTP-запросов (pre-key bundle). Приходит из конфига сервера,
+  /// введённого на экране логина; `_kHttpBase` — дефолт для тестов.
+  final String _httpBase;
 
   // Сторы создаются один раз — они stateless, состояние живёт в БД.
   late final DbSessionStore _sessionStore = DbSessionStore(_db);
@@ -339,7 +345,7 @@ class SignalService {
       final bundle = await buildPreKeyBundle();
       final body = jsonEncode(_bundleToJson(bundle));
       final resp = await http.post(
-        Uri.parse('$_kHttpBase/keys'),
+        Uri.parse('$_httpBase/keys'),
         headers: {
           'Authorization': 'Bearer $token',
           'Content-Type': 'application/json',
@@ -360,7 +366,7 @@ class SignalService {
   }) async {
     try {
       final resp = await http.get(
-        Uri.parse('$_kHttpBase/keys/$userId'),
+        Uri.parse('$_httpBase/keys/$userId'),
         headers: {'Authorization': 'Bearer $token'},
       );
       if (resp.statusCode != 200) return null;

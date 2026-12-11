@@ -4,12 +4,9 @@ import 'package:libsignal/libsignal.dart';
 
 import '../data/database.dart';
 import '../data/ws_client.dart';
+import '../services/server_config.dart';
 import '../services/signal_service.dart';
-
-const String kWsUrl = String.fromEnvironment(
-  'WS_URL',
-  defaultValue: 'ws://127.0.0.1:8080/ws',
-);
+import 'server_config_provider.dart';
 
 /// Текущий clientId (null, пока не залогинен).
 class ClientIdNotifier extends Notifier<String?> {
@@ -19,15 +16,19 @@ class ClientIdNotifier extends Notifier<String?> {
   void set(String? id) => state = id;
 }
 
-final clientIdProvider =
-    NotifierProvider<ClientIdNotifier, String?>(ClientIdNotifier.new);
+final clientIdProvider = NotifierProvider<ClientIdNotifier, String?>(
+  ClientIdNotifier.new,
+);
 
-/// БД, зависит от clientId. При смене clientId — новая БД,
-/// старая закрывается (ref.onDispose).
+/// БД, зависит от clientId и выбранного профиля (общий / сервер).
+/// При смене clientId/адреса/профиля — новая БД, старая закрывается.
 final databaseProvider = Provider<AppDatabase?>((ref) {
   final clientId = ref.watch(clientIdProvider);
   if (clientId == null) return null;
-  final db = AppDatabase(clientId);
+  final cfg = ref.watch(serverConfigProvider).value;
+  final mode = ref.watch(dbProfileModeProvider).value ?? DbProfileMode.common;
+  // Общий профиль: файл не зависит от адреса → переезд сервера незаметен.
+  final db = AppDatabase(dbKeyFor(clientId: clientId, mode: mode, server: cfg));
   ref.onDispose(() => db.close());
   return db;
 });
@@ -36,8 +37,10 @@ final secureStorageProvider = Provider<FlutterSecureStorage>((ref) {
   return const FlutterSecureStorage();
 });
 
+/// WebSocket-клиент. Адрес задаётся при подключении (`connect(token, url:)`),
+/// поэтому смена сервера не пересоздаёт провайдер и не ломает подписки.
 final wsClientProvider = Provider<WsClient>((ref) {
-  final client = WsClient(url: kWsUrl);
+  final client = WsClient();
   ref.onDispose(() => client.dispose());
   return client;
 });
@@ -51,5 +54,6 @@ final signalServiceProvider = Provider<SignalService?>((ref) {
   return SignalService(
     db: db,
     localAddress: ProtocolAddress(name: clientId, deviceId: 1),
+    httpBase: ref.watch(httpBaseProvider),
   );
 });

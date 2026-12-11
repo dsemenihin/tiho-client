@@ -20,13 +20,18 @@ const int kAvatarSize = 512;
 /// (его возвращает сервер в `avatar_version`). Файл в кэше показываем всегда,
 /// даже если сервер обнулил версию (деградация, см. PROJECT_MEMORY).
 class AvatarService {
-  AvatarService({required this.token});
+  /// [baseUrl] — адрес сервера с экрана логина. Без него используется
+  /// `_kHttpBase` (дефолт из `--dart-define`; нужен тестам и кэш-методам,
+  /// которым сеть не требуется).
+  AvatarService({required this.token, String? baseUrl})
+    : _base = baseUrl ?? _kHttpBase;
 
   final String token;
 
-  Map<String, String> get _headers => {
-        'Authorization': 'Bearer $token',
-      };
+  /// База HTTP-запросов (`PUT/GET /avatar`).
+  final String _base;
+
+  Map<String, String> get _headers => {'Authorization': 'Bearer $token'};
 
   /// Каталог кэша аватарок.
   Future<Directory> _cacheDir() async {
@@ -53,7 +58,9 @@ class AvatarService {
     final decoded = img.decodeImage(bytes);
     if (decoded == null) return null;
     // Кроп по центру до квадрата, затем ресайз до 512×512.
-    final side = decoded.width < decoded.height ? decoded.width : decoded.height;
+    final side = decoded.width < decoded.height
+        ? decoded.width
+        : decoded.height;
     final x = (decoded.width - side) ~/ 2;
     final y = (decoded.height - side) ~/ 2;
     final square = img.copyCrop(decoded, x: x, y: y, width: side, height: side);
@@ -72,22 +79,21 @@ class AvatarService {
   Future<String?> upload(Uint8List jpegBytes, {String? chatId}) async {
     try {
       final uri = chatId == null
-          ? Uri.parse('$_kHttpBase/avatar')
-          : Uri.parse('$_kHttpBase/avatar').replace(
-              queryParameters: {'chat_id': chatId},
-            );
+          ? Uri.parse('$_base/avatar')
+          : Uri.parse(
+              '$_base/avatar',
+            ).replace(queryParameters: {'chat_id': chatId});
       final resp = await http.put(
         uri,
-        headers: {
-          ..._headers,
-          'Content-Type': 'image/jpeg',
-        },
+        headers: {..._headers, 'Content-Type': 'image/jpeg'},
         body: jpegBytes,
       );
       if (resp.statusCode != 200) return null;
       // Ответ: {"avatar_version":"<sha256>"}.
       final body = resp.body;
-      final match = RegExp(r'"avatar_version"\s*:\s*"([^"]+)"').firstMatch(body);
+      final match = RegExp(
+        r'"avatar_version"\s*:\s*"([^"]+)"',
+      ).firstMatch(body);
       final version = match?.group(1);
       if (version == null || version.isEmpty) return null;
       // Кладём в кэш сразу, чтобы не качать обратно.
@@ -161,7 +167,7 @@ class AvatarService {
       // Аватарки качаются отдельным эндпоинтом (доступ по общему чату),
       // а не через /media/ (там проверка по MemStore, аватарки не учтены).
       final resp = await http.get(
-        Uri.parse('$_kHttpBase/avatar/$version'),
+        Uri.parse('$_base/avatar/$version'),
         headers: _headers,
       );
       if (resp.statusCode != 200) return null;

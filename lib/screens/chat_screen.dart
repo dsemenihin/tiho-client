@@ -21,6 +21,7 @@ import '../data/avatar_versions.dart';
 import '../data/database.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
+import '../providers/server_config_provider.dart';
 import '../providers/link_preview_provider.dart';
 import '../providers/messages_provider.dart';
 import '../providers/notifications_provider.dart';
@@ -793,7 +794,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
       final token = await _token();
       if (token == null) return;
 
-      final svc = MediaService(token: token);
+      final svc = MediaService(
+        token: token,
+        baseUrl: ref.read(httpBaseProvider),
+      );
       // E2E: шифруем файл AES-256-GCM и грузим шифротекст. Ключ/nonce
       // уходят получателю внутри зашифрованного сообщения (media map).
       final media = await svc.uploadEncrypted(
@@ -846,7 +850,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with RouteAware {
       mediaStatus: 'downloading',
     );
 
-    final svc = MediaService(token: token);
+    final svc = MediaService(token: token, baseUrl: ref.read(httpBaseProvider));
     final path = await svc.ensureDownloaded(
       blobId: blobId,
       mediaKey: mediaKey,

@@ -8,6 +8,7 @@ import '../data/avatar_versions.dart';
 import '../data/database.dart';
 import '../providers/auth_provider.dart';
 import '../providers/data_providers.dart';
+import '../providers/server_config_provider.dart';
 import '../screens/chat_list_screen.dart' show chatsProvider;
 import '../services/avatar_service.dart';
 
@@ -20,11 +21,7 @@ import '../services/avatar_service.dart';
 /// - если файла по версии нет в кэше — качаем в фоне и перерисовываемся;
 /// - если версии нет — заглушка (иконка группы).
 class GroupAvatar extends ConsumerStatefulWidget {
-  const GroupAvatar({
-    super.key,
-    required this.chatId,
-    this.radius = 20,
-  });
+  const GroupAvatar({super.key, required this.chatId, this.radius = 20});
 
   final String chatId;
   final double radius;
@@ -73,7 +70,10 @@ class _GroupAvatarState extends ConsumerState<GroupAvatar> {
     _downloadingVersion = version;
     final token = await _token();
     if (token == null) return;
-    final svc = AvatarService(token: token);
+    final svc = AvatarService(
+      token: token,
+      baseUrl: ref.read(httpBaseProvider),
+    );
     final cached = await svc.cachedPath(version);
     if (cached == null) {
       await svc.download(version);

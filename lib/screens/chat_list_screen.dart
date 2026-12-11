@@ -10,8 +10,10 @@ import '../providers/data_providers.dart';
 import '../providers/notifications_provider.dart';
 import '../providers/presence_provider.dart';
 import '../providers/profiles_provider.dart';
+import '../providers/server_config_provider.dart';
 import '../providers/typing_provider.dart';
 import '../providers/unread_provider.dart';
+import '../services/server_config.dart';
 import '../services/video_thumb.dart';
 import '../widgets/group_avatar.dart';
 import '../widgets/typing_text.dart';
@@ -116,17 +118,39 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen>
       fontSize: 20,
     );
 
+    // Подпись в шапке: к какому серверу мы подключены (адрес меняется
+    // пользователем, поэтому его всегда видно).
+    final server =
+        (ref.watch(serverConfigProvider).value ?? ServerConfig.fallback)
+            .authority;
+
     return Scaffold(
       backgroundColor: isDark ? _darkBg : null,
       appBar: AppBar(
         // Заголовок: «display_name (client_id):» с фоллбеком на «client_id:».
         // Длинное имя обрезаем многоточием — кнопки профиля и логаута
         // в actions должны оставаться видимыми при любой длине.
-        title: Text(
-          _titleText(profiles, myId),
-          style: const TextStyle(fontSize: 28),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        // Вторая строка — адрес сервера (мелким шрифтом).
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              _titleText(profiles, myId),
+              style: const TextStyle(fontSize: 28),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              server,
+              style: TextStyle(
+                fontSize: 14,
+                color: isDark ? _darkPreview : null,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
         ),
         backgroundColor: isDark ? _darkBg : null,
         actions: [
