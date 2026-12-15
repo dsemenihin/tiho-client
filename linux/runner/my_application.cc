@@ -1,6 +1,8 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+// GdkPixbuf нужен для загрузки встроенной иконки окна из GResource.
+#include <gdk-pixbuf/gdk-pixbuf.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
@@ -45,11 +47,18 @@ static void my_application_activate(GApplication* application) {
   if (use_header_bar) {
     GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "messenger_client");
+    gtk_header_bar_set_title(header_bar, "Тихий");
     gtk_header_bar_set_show_close_button(header_bar, TRUE);
     gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
   } else {
-    gtk_window_set_title(window, "messenger_client");
+    gtk_window_set_title(window, "Тихий");
+  }
+
+  // Иконка окна/таскбара: PNG встроен в бинарник через GResource.
+  g_autoptr(GdkPixbuf) window_icon = gdk_pixbuf_new_from_resource(
+      "/com/example/messenger_client/icons/app_icon.png", nullptr);
+  if (window_icon != nullptr) {
+    gtk_window_set_icon(window, window_icon);
   }
 
   gtk_window_set_default_size(window, 1280, 720);

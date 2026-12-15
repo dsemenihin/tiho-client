@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ресурсы, встраиваемые в бинарник Linux-приложения (иконка окна/таскбара). -->
+<gresources>
+  <gresource prefix="/com/example/messenger_client">
+    <file>icons/app_icon.png</file>
+  </gresource>
+</gresources>

@@ -7,7 +7,7 @@
         </intent>
     </queries>
     <application
-        android:label="messenger_client"
+        android:label="Тихий"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

@@ -19,7 +19,7 @@ void main() {
       findsNothing,
       reason: 'still loading after 3s',
     );
-    expect(find.text('Messenger'), findsWidgets);
+    expect(find.text('Тихий'), findsWidgets);
     // Два поля: адрес сервера и токен.
     expect(find.byType(TextField), findsNWidgets(2));
     expect(find.text('Адрес сервера'), findsOneWidget);

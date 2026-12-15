@@ -56,7 +56,7 @@ class MessengerApp extends ConsumerWidget {
       AuthAuthenticated(:final clientId) => clientId,
       _ => null,
     };
-    final title = clientId != null ? 'Messenger — $clientId' : 'Messenger';
+    final title = clientId != null ? 'Тихий — $clientId' : 'Тихий';
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final window = WindowManager.instance.getCurrent();
