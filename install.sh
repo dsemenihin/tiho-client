@@ -99,7 +99,7 @@ fi
 # ---------- поиск бандла (или скачивание из релиза) ----------
 
 TMP_DIR=""
-cleanup() { [[ -n "$TMP_DIR" ]] && rm -rf "$TMP_DIR"; }
+cleanup() { if [[ -n "$TMP_DIR" ]]; then rm -rf "$TMP_DIR"; fi; }
 trap cleanup EXIT
 
 is_bundle() {
@@ -155,6 +155,8 @@ if [[ ! -x "${PREFIX}/tiho-client" && -f "${PREFIX}/messenger_client" ]]; then
   mv "${PREFIX}/messenger_client" "${PREFIX}/tiho-client"
 fi
 chmod 0755 "${PREFIX}/tiho-client"
+# install.sh в каталоге установки не нужен (он лежит в архиве рядом с бандлом).
+rm -f "${PREFIX}/install.sh"
 
 # ---------- иконка и .desktop ----------
 

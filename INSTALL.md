@@ -34,6 +34,14 @@
 Если рядом со скриптом лежит APK (`tiho-client-1.0.0-android.apk`), он будет
 скопирован в `~/Downloads`.
 
+Проверить целостность скачанных файлов (по желанию):
+
+    for f in install.sh tiho-client-1.0.0-linux-x64.tar.gz \
+             tiho-client-1.0.0-android.apk SHA256SUMS; do
+      curl -fLO "https://github.com/roman-laptev/tiho-client/releases/download/v1.0.0/$f"
+    done
+    sha256sum -c SHA256SUMS
+
 Установка вручную из архива:
 
     tar -xzf tiho-client-1.0.0-linux-x64.tar.gz
