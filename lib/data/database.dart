@@ -818,7 +818,7 @@ LazyDatabase _openConnection(String dbKey) {
     final dir = await getApplicationDocumentsDirectory();
     final file = File(p.join(dir.path, dbFileName(dbKey)));
     // Ключ SQLCipher читается из secure storage (инвариант 4).
-    final key = await loadOrCreateDbKey(const FlutterSecureStorage());
+    final key = await loadOrCreateDbKey(appSecureStorage);
     return NativeDatabase.createInBackground(
       file,
       setup: (db) {
