@@ -6,6 +6,22 @@
 медиа — AES-256-GCM). История — в локальной БД SQLite + SQLCipher (Drift),
 WebSocket — транспорт, offline-first: UI читает из БД, WS пишет в БД.
 
+## Релизы
+
+Последний релиз: [v1.0.0](https://github.com/roman-laptev/tiho-client/releases/latest)
+— `tiho-client-1.0.0-linux-x64.tar.gz`, `tiho-client-1.0.0-android.apk`,
+`install.sh`, SHA256-суммы.
+
+Установка Linux-версии (x86_64):
+
+    curl -fLO https://github.com/roman-laptev/tiho-client/releases/latest/download/install.sh
+    chmod +x install.sh
+    sudo ./install.sh
+
+Android: скачайте APK из релиза и установите
+(`adb install -r tiho-client-1.0.0-android.apk`). Подробно —
+[INSTALL.md](INSTALL.md).
+
 ## Требования
 
 - Flutter 3.47+ (Dart 3.10+; в `pubspec.yaml` — `sdk: ^3.10.0`)

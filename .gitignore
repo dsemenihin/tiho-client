@@ -25,3 +25,10 @@ web/pkg/
 # Local config (если появятся)
 .env
 *.local
+
+# release-артефакты (собираются скриптом, в git не коммитим)
+dist/
+
+# Android-подпись release-сборки (keystore и пароли — только локально)
+android/key.properties
+android/*.jks
