@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException, WebSocketException;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -63,6 +64,27 @@ class AuthAuthenticated extends AuthState {
 /// или «Выйти».
 class AuthSuperseded extends AuthState {
   const AuthSuperseded();
+}
+
+/// Не удалось соединиться с сервером (сеть, неверный адрес, таймаут, нет
+/// разрешения INTERNET в манифесте). Экран логина показывает `toString()`,
+/// поэтому текст сразу понятен пользователю без технических подробностей.
+class AuthConnectException implements Exception {
+  const AuthConnectException();
+
+  @override
+  String toString() => 'Нет соединения с сервером. Проверьте адрес и сеть.';
+}
+
+/// Технические сетевые ошибки входа заменяем понятным текстом, остальные
+/// (например, отказ БД) оставляем как есть.
+Object _friendlyAuthError(Object e) {
+  if (e is SocketException ||
+      e is TimeoutException ||
+      e is WebSocketException) {
+    return const AuthConnectException();
+  }
+  return e;
 }
 
 class AuthNotifier extends AsyncNotifier<AuthState> {
@@ -132,7 +154,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     if (saved != null && saved.isNotEmpty) {
       _token = saved;
       ref.read(authTokenProvider.notifier).set(saved);
-      unawaited(_connectAndAuth(saved));
+      _connectAndAuthInBackground(saved);
     }
     return const AuthUnauthenticated();
   }
@@ -144,7 +166,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     if (state.value is AuthSuperseded) return;
     _reconnectAttempt = 0;
     _reconnectScheduled = false;
-    _connectAndAuth(_token!);
+    _connectAndAuthInBackground(_token!);
   }
 
   /// Ручное переподключение после вытеснения (кнопка «Подключиться снова»).
@@ -156,7 +178,12 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     state = const AsyncLoading();
     _reconnectAttempt = 0;
     _reconnectScheduled = false;
-    await _connectAndAuth(token);
+    try {
+      await _connectAndAuth(token);
+    } catch (e, st) {
+      // Не оставляем спиннер при обрыве сети — показываем понятную ошибку.
+      state = AsyncError(_friendlyAuthError(e), st);
+    }
   }
 
   /// Вход. [config] и [mode] — выбор с экрана логина (адрес сервера и
@@ -206,7 +233,9 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       await ref.read(secureStorageProvider).write(key: _tokenKey, value: token);
       await _connectAndAuth(token).timeout(const Duration(seconds: 10));
     } catch (e, st) {
-      state = AsyncError(e, st);
+      // Раньше ошибка соединения глоталась в _connectAndAuth и экран логина
+      // навсегда оставался со спиннером. Теперь показываем её пользователю.
+      state = AsyncError(_friendlyAuthError(e), st);
     }
   }
 
@@ -221,13 +250,24 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     }
   }
 
+  /// Подключение и отправка `auth`. Ошибку соединения пробрасываем наверх:
+  /// вызывающий код (логин, ручное переподключение) показывает её пользователю,
+  /// а не оставляет вечный спиннер. Автореконнект планируется в
+  /// [_onConnectionChanged].
   Future<void> _connectAndAuth(String token) async {
     final ws = ref.read(wsClientProvider);
     try {
       await ws.connect(token, url: await _wsUrl());
     } catch (_) {
       _onConnectionChanged(false);
+      rethrow;
     }
+  }
+
+  /// Фоновое подключение (автовход, возврат в приложение, таймер
+  /// автореконнекта): ошибку не пробрасываем, её обработает автореконнект.
+  void _connectAndAuthInBackground(String token) {
+    unawaited(_connectAndAuth(token).catchError((Object _) {}));
   }
 
   Future<void> logout() async {
@@ -275,7 +315,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     Future.delayed(Duration(milliseconds: delayMs), () {
       _reconnectScheduled = false;
       if (_token != null && !ref.read(wsClientProvider).isConnected) {
-        _connectAndAuth(_token!);
+        _connectAndAuthInBackground(_token!);
       }
     });
   }

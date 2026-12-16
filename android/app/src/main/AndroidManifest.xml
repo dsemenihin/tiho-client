@@ -1,4 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Разрешение INTERNET обязательно в основном манифесте: Flutter-шаблон
+         добавляет его только в src/debug и src/profile, поэтому release-APK
+         не мог открыть сокет и вход «зависал» на спиннере. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />
