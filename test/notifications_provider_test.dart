@@ -66,11 +66,7 @@ void main() {
     final c = _container(activeChat: 'chatA');
     final notifier = c.read(notificationProvider.notifier);
 
-    notifier.onDecryptedMessage(
-      chatId: 'chatB',
-      from: 'bob',
-      text: 'привет',
-    );
+    notifier.onDecryptedMessage(chatId: 'chatB', from: 'bob', text: 'привет');
 
     final data = c.read(notificationProvider);
     expect(data, isNotNull);
@@ -97,13 +93,15 @@ void main() {
     expect(c.read(notificationProvider), isNull);
   });
 
-  test('не показывает, если ни один чат не открыт', () {
+  test('показывает баннер в списке чатов (активный чат не открыт)', () {
     final c = _container(activeChat: null);
     final notifier = c.read(notificationProvider.notifier);
 
     notifier.onDecryptedMessage(chatId: 'chatB', from: 'bob', text: 'x');
 
-    expect(c.read(notificationProvider), isNull);
+    final data = c.read(notificationProvider);
+    expect(data, isNotNull);
+    expect(data!.chatId, 'chatB');
   });
 
   test('не показывает при выключенных уведомлениях', () {

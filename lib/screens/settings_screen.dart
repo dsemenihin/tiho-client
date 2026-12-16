@@ -66,7 +66,7 @@ class SettingsScreen extends ConsumerWidget {
               style: TextStyle(fontSize: 28),
             ),
             subtitle: const Text(
-              'Баннер о новом сообщении в другом чате',
+              'Баннер в приложении и системные уведомления macOS',
               style: TextStyle(fontSize: 16),
             ),
             value: notificationsOn,

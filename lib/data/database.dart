@@ -5,8 +5,6 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-
 import '../services/server_config.dart';
 
 import 'db_crypto.dart';
