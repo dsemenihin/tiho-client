@@ -49,13 +49,19 @@ class SystemNotifications {
   }
 
   /// Показывает системное уведомление macOS.
+  ///
+  /// Если Notification Center недоступен (например, на macOS 27 для ad-hoc
+  /// подписи), нативная часть сама включает fallback: звук, Dock-бейдж и
+  /// подпрыгивание иконки.
   static Future<void> show({
     required String title,
     required String body,
     required String chatId,
   }) async {
     if (!isSupported) return;
-    if (!await requestPermission()) return;
+    // Пытаемся получить разрешение один раз; даже при отказе/ошибке всё равно
+    // вызываем show — Swift сам покажет fallback-сигнал.
+    await requestPermission();
     try {
       await _channel.invokeMethod<void>('show', {
         'title': title,
